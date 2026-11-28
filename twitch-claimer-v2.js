@@ -21,7 +21,7 @@ const WATCH_TIME_TICK_MS = 30 * 1000; // lokale Live-Watchzeit mit weniger Timer
 const WATCH_TIME_BLOCK_MS = 5 * 60 * 1000; // normale Kanalpunkte alle 5 Minuten
 const WATCH_STREAK_MIN_SESSION_MS = 10 * 60 * 1000; // Mindest-Watchzeit je beobachtetem Stream
 const WATCH_STREAK_MIN_GAP_MS = 30 * 60 * 1000; // Mindestabstand zwischen beobachteten Streams
-const MAX_AUTO_BALANCE_DELTA = 600; // Größere Sprünge werden als neuer Ausgangsstand übernommen, nicht als Gewinn verbucht.
+const MAX_AUTO_BALANCE_DELTA = 300; // Größere Einzel-Sprünge gelten als unklare Baseline und werden nie als neue Punkte gezählt.
 const CHANNEL_POINTS_BASELINE_WARMUP_MS = 30 * 1000; // Twitch-Balance erst nach 30 Sekunden Lade-/Hydrationszeit als Ausgangsstand akzeptieren.
 // ===========================
 
