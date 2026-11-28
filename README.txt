@@ -1,4 +1,4 @@
-TWITCH CLAIMER 1.8.1 - SMART AUTOMATION
+TWITCH CLAIMER 1.9.0 - SMART AUTOMATION + TWITCH CHAT API
 ==================================================
 
 WHAT CHANGED IN 1.7.0
@@ -291,25 +291,77 @@ VERSION 1.8.1 – PERFORMANCE, DIAGNOSTICS & BACKUP
   active/LIVE stream counts and pending giveaway sends.
 - Settings include manual JSON backup and restore. Restore validates the JSON,
   automatically backs up the current data file, and restarts the app. Backups
-  contain local history/settings, not Twitch cookies or login sessions.
+  include local history/settings and OS-encrypted Twitch API tokens. Tokens can
+  normally only be decrypted under the same OS user profile; Twitch cookies
+  and browser login sessions are not exported.
 - The current 1.8.1 work is on branch giveaway-dashboard-1-7-0 and is proposed
   in PR #1; it has not been merged into main.
 
-TWITCH CHAT API STATUS
-----------------------
-- The current Giveaway chat reader/sender still uses the Twitch page DOM as a
-  compatibility path. Twitch can change that page structure.
-- An official EventSub + Send Chat Message provider is a planned migration.
-  It requires a registered Twitch developer application, Client ID, user OAuth
-  tokens with chat scopes, and account/channel IDs. Do not paste tokens into
-  chat or commit them to the repository. The API provider is not enabled in
-  this release; no live Twitch OAuth or chat API test was performed.
+VERSION 1.9.0 – OFFICIAL TWITCH CHAT API
+-----------------------------------------
 
-TEST STATUS FOR 1.8.1
+- Giveaway participation can now send messages through Twitch's official
+  Send Chat Message endpoint when the corresponding Account 1 / Account 2 API
+  login is connected.
+- Each account is authorized separately through Twitch OAuth using the
+  PKCE-enhanced Authorization Code flow. The app requests only
+  user:read:chat and user:write:chat.
+- Tokens are encrypted with Electron safeStorage before being saved in the
+  local data file. Tokens are never written into source code, logs, or the
+  GitHub repository. The Client ID is stored as a normal app setting; no
+  Client Secret is required for the PKCE public-client flow.
+- Twitch identity is checked after authorization. If a Giveaway Twitch name is
+  configured, it must match the connected API login before API sending is used.
+- EventSub channel.chat.message subscriptions read chat messages over Twitch's
+  WebSocket transport when the account connection and subscription succeed.
+  The existing Twitch-page DOM reader remains the per-channel fallback when
+  EventSub cannot connect or subscribe.
+- A successful API response means Twitch accepted the send request; it does
+  not prove that the message was ultimately displayed. The app still waits for
+  the account's exact chat echo before marking participation confirmed.
+- If an API-connected send fails, the app does not automatically retry through
+  the DOM sender, avoiding accidental duplicate messages. Disconnecting an
+  API account removes its locally stored encrypted tokens; it does not change
+  the separate Twitch browser session.
+
+SETUP FOR THE OFFICIAL CHAT API
+-------------------------------
+1. Register a Twitch Developer application as a public/PKCE client.
+2. Add this exact OAuth Redirect URL to the app:
+   http://localhost:41783/twitch-oauth-callback
+3. Copy the app's Client ID into the Official Twitch Chat API section of the
+   Giveaway Monitor.
+4. Click "Mit Twitch verbinden" separately for Account 1 and Account 2, and
+   approve the requested chat permissions in Twitch.
+5. Make sure each API login matches the corresponding Giveaway Twitch name.
+6. Enable Giveaway monitoring. If a connected account's EventSub subscription
+   is unavailable for a channel, the app falls back to that stream window's
+   Twitch-page chat reader.
+
+IMPORTANT API NOTES
+-------------------
+- Do not put OAuth access tokens, refresh tokens, or Client Secrets into chat,
+  screenshots, source files, or GitHub.
+- The redirect URI uses local port 41783. If another app already uses that
+  port, close it before connecting Twitch.
+- The API login is independent of the browser login. Both must be authorized
+  for the intended accounts.
+- Twitch controls its chat rate limits, moderation, eligibility and message
+  delivery. Use the feature only where the channel's rules allow participation.
+- Backups may contain encrypted Twitch API token blobs. Restore them under the
+  same OS user profile that encrypted them; otherwise disconnect and reconnect
+  each API account from the dashboard.
+- Twitch can change API/EventSub behavior. An offline build or static syntax
+  check does not replace a live login and chat test.
+
+TEST STATUS FOR 1.9.0
 ---------------------
-- Main Electron source passed a JavaScript syntax check after the changes.
-- Performance behavior and backup/restore still require a Windows runtime test.
-- The overlay and dashboard scripts require a live Electron test for display,
-  resizing, and window behavior.
-- No Twitch account session, live chat send, or actual Windows CPU/RAM
-  measurement was performed in this environment.
+- Main Electron source passed a JavaScript syntax check.
+- The dashboard script and all eight embedded Twitch-page scripts passed
+  separate JavaScript syntax checks.
+- No real Twitch OAuth authorization, EventSub WebSocket session, live chat
+  send, or Windows safeStorage round-trip was performed in this environment.
+- EventSub, OAuth permissions, token refresh, backup/restore and sending must
+  still be tested on Windows with the user's own Twitch developer Client ID
+  and authorized accounts.
+- No actual Windows CPU/RAM benchmark was performed.
