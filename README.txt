@@ -1,4 +1,4 @@
-TWITCH CLAIMER 1.9.2 - SMART AUTOMATION + BROWSER CHAT
+TWITCH CLAIMER 1.9.3 - SMART AUTOMATION + BROWSER CHAT
 ==================================================
 
 WHAT CHANGED IN 1.7.0
@@ -293,7 +293,7 @@ VERSION 1.8.1 – PERFORMANCE, DIAGNOSTICS & BACKUP
   automatically backs up the current data file, and restarts the app. Backups
   include local history and settings. Twitch cookies and browser login sessions
   are not exported.
-- The current 1.9.2 work is on branch giveaway-dashboard-1-7-0 and is proposed
+- The current 1.9.3 work is on branch giveaway-dashboard-1-7-0 and is proposed
   in PR #1; it has not been merged into main.
 
 VERSION 1.9.1 – BROWSER-ONLY GIVEAWAY CHAT
@@ -349,11 +349,36 @@ VERSION 1.9.2 – WHITE/BLANK STREAM RECOVERY
   reading resume. Existing point-baseline protections remain unchanged.
 - Static checks cover the blank-page probe, tracking pause and recovery limit.
 
-TEST STATUS FOR 1.9.2
+VERSION 1.9.3 – RECOVERY, BACKUP SAFETY & DIAGNOSTICS
+--------------------------------------------------------
+
+- Chromium error pages are now detected even when the browser's own error text
+  is present. Completely empty Twitch main areas are checked separately from
+  navigation/sidebar text.
+- A crashed stream-window renderer is detected through Electron's
+  render-process-gone event and triggers the same bounded recovery path.
+- If the status script itself fails repeatedly, Watchtime and point checks pause
+  rather than trusting an old LIVE result.
+- An empty or missing video element on a confirmed LIVE header is treated as a
+  player error. Visible ad states suppress player-error recovery so an ad
+  transition does not trigger an unnecessary reload.
+- The dashboard now shows LÄDT… and PLAYER-FEHLER status labels. Affected
+  streams pause Watchtime and point checks until Twitch becomes available.
+- Recovery attempts remain limited to three per stream in 30 minutes, with a
+  cooldown. Chromium error pages are navigated back to the saved Twitch URL.
+- Async saves use unique temporary files and reject stale snapshots. Shutdown
+  waits for an in-progress save before its final synchronous write.
+- Restore now waits for pending saves, saves the current state first, and blocks
+  new saves while the selected backup replaces the data file.
+- Static checks were extended for renderer crashes, ad suppression, dashboard
+  status labels and backup/restore safety.
+
+TEST STATUS FOR 1.9.3
 ---------------------
-- The static test script is included in the repository. The main source, embedded
-  Twitch scripts and static assertions have been checked for this update; run
-  `node tests/verify-static.js` locally for the complete Node.js test output.
-- No real Windows/Electron/Twitch login session, white-player recovery, or live
-  chat send was run in this environment.
+
+- The static test script is included in the repository. Main source, dashboard,
+  embedded Twitch scripts and recovery/save assertions were checked for this
+  update; run `node tests/verify-static.js` locally for the full test output.
+- No real Windows/Electron/Twitch login session, renderer crash, white-player
+  recovery, backup/restore, or live chat send was run in this environment.
 - No actual Windows CPU/RAM benchmark was performed.
