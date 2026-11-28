@@ -3768,11 +3768,12 @@ const HTML = `<!DOCTYPE html>
     miniGamePhase='over';
     miniGameState.phase='over';
     stopMiniGameLoop();
+    const isNewRecord=miniGameState.score>miniGameBestScore;
     miniGameBestScore=Math.max(miniGameBestScore,miniGameState.score);
     updateMiniGameHud();
     $('miniGamePauseButton').textContent='Ⅱ Pause';
     showMiniGameScreen('🏁',miniGameState.lives>0?'Expedition geschafft!':'Dein Schiff braucht eine Pause',
-      'Du hast '+miniGameState.score+' Punkte erreicht'+(miniGameState.score>=miniGameBestScore?' – neuer Session-Rekord!':' – Session-Rekord: '+miniGameBestScore+'.')+' Noch eine Runde?',
+      'Du hast '+miniGameState.score+' Punkte erreicht'+(isNewRecord?' – neuer Session-Rekord!':' – Session-Rekord: '+miniGameBestScore+'.')+' Noch eine Runde?',
       'Nochmal starten');
   }
 
