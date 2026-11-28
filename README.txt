@@ -349,6 +349,22 @@ VERSION 1.9.2 – WHITE/BLANK STREAM RECOVERY
   reading resume. Existing point-baseline protections remain unchanged.
 - Static checks cover the blank-page probe, tracking pause and recovery limit.
 
+VERSION 1.9.5 – NEBULA DRIFT ARCADE MINI-GAME
+------------------------------------------------
+
+- The hidden five-click title Easter egg now launches Nebula Drift, a full
+  canvas arcade game instead of the simple star-clicking mini-game.
+- Steer the ship with WASD/arrow keys or on-screen directional buttons.
+  Collect star energy, dodge asteroids, collect shield pickups, and build
+  combo chains for bonus points.
+- The 60-second run has three lives and four difficulty waves. Pause/resume,
+  a live score, remaining time, wave indicator and session high score are
+  included. The high score resets when the app is closed.
+- The game is self-contained in the dashboard and does not change Twitch
+  sessions, send chat messages, or write to the claimer data file.
+- Static smoke tests cover the canvas game, waves, pickups, hazards, keyboard
+  and touch controls, pause and cleanup.
+
 VERSION 1.9.4 – MINI-GAME EASTER EGG
 ---------------------------------------
 
