@@ -1,4 +1,4 @@
-// Twitch Claimer 1.9.5 - Nebula Dashboard fuer zwei Accounts
+// Twitch Claimer 1.9.6 - Nebula Dashboard fuer zwei Accounts
 // Start: npx electron twitch-claimer-v2.js
 
 const { app, BrowserWindow, ipcMain, shell, powerSaveBlocker, clipboard, dialog, Notification } = require('electron');
@@ -2938,7 +2938,7 @@ function setAutoReload(enabled) {
 
 // ---------- Oberfläche (HTML) ----------
 const HTML = `<!DOCTYPE html>
-<html lang="de"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Twitch Claimer 1.9.5</title>
+<html lang="de"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Twitch Claimer 1.9.6</title>
 <style>
   :root {
     color-scheme: dark;
@@ -2985,9 +2985,9 @@ const HTML = `<!DOCTYPE html>
   .brand .secret-game-trigger:focus-visible { outline: 2px solid rgba(167,139,250,.8); outline-offset: 6px; border-radius: 4px; }
   .brand .secret-game-trigger { cursor: pointer; user-select: none; }
   .brand .secret-game-trigger:focus-visible { outline: 2px solid rgba(167,139,250,.8); outline-offset: 6px; border-radius: 4px; }
-  .mini-game-backdrop { z-index: 10020; }
+    .mini-game-backdrop { z-index:10020; }
   .mini-game-panel {
-    width:min(760px,100%); max-height:94vh; overflow:auto; padding:20px;
+    width:min(820px,100%); max-height:94vh; overflow:auto; padding:20px;
     border:1px solid rgba(103,232,249,.25); border-radius:20px;
     background:radial-gradient(ellipse at 50% 0%,rgba(76,29,149,.24),transparent 54%),linear-gradient(145deg,#141b30,#080e1c);
     box-shadow:0 28px 100px rgba(0,0,0,.72),0 0 46px rgba(34,211,238,.10);
@@ -2997,34 +2997,30 @@ const HTML = `<!DOCTYPE html>
   .mini-game-logo { width:42px; height:42px; display:grid; place-items:center; flex:0 0 auto; border:1px solid rgba(103,232,249,.25); border-radius:13px; background:linear-gradient(145deg,rgba(34,211,238,.18),rgba(139,92,246,.23)); color:#a5f3fc; font-size:22px; box-shadow:0 0 24px rgba(34,211,238,.12); }
   .mini-game-head h2 { margin:0; font-size:18px; letter-spacing:-.4px; }
   .mini-game-head p { margin:4px 0 0; color:#8492b1; font-size:10px; }
-  .mini-game-hud { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:7px; margin-bottom:9px; }
+  .mini-game-hud { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:7px; margin-bottom:9px; }
   .mini-game-stat { min-width:0; padding:9px 10px; border:1px solid rgba(153,167,208,.12); border-radius:11px; background:rgba(7,12,24,.65); }
   .mini-game-stat span { display:block; overflow:hidden; color:#8995b2; font-size:8px; font-weight:850; letter-spacing:.7px; text-overflow:ellipsis; text-transform:uppercase; white-space:nowrap; }
   .mini-game-stat strong { display:block; margin-top:4px; color:#e7eaff; font-size:20px; font-weight:950; font-variant-numeric:tabular-nums; }
   .mini-game-stat.score strong { color:#a5f3fc; }
   .mini-game-stat.lives strong { color:#fda4af; letter-spacing:1px; }
-  .mini-game-progress { height:5px; overflow:hidden; margin-bottom:11px; border-radius:20px; background:rgba(148,163,184,.13); }
-  .mini-game-progress span { display:block; width:100%; height:100%; border-radius:inherit; background:linear-gradient(90deg,#22d3ee,#8b5cf6); transition:width .12s linear; }
   .mini-game-stage { position:relative; overflow:hidden; border:1px solid rgba(103,232,249,.20); border-radius:15px; background:#070d1d; box-shadow:inset 0 0 35px rgba(34,211,238,.05); }
-  #miniGameCanvas { display:block; width:100%; height:360px; touch-action:none; }
+  #miniGameCanvas { display:block; width:100%; height:390px; touch-action:none; cursor:crosshair; }
   .mini-game-screen { position:absolute; z-index:4; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; padding:22px; text-align:center; background:rgba(4,8,19,.83); backdrop-filter:blur(7px); }
   .mini-game-screen[hidden] { display:none; }
   .mini-game-screen .screen-icon { color:#a5f3fc; font-size:42px; line-height:1; filter:drop-shadow(0 0 20px rgba(34,211,238,.5)); }
   .mini-game-screen h3 { margin:0; color:#f2f5ff; font-size:25px; font-weight:950; letter-spacing:-.6px; }
-  .mini-game-screen p { max-width:430px; margin:0 0 5px; color:#a8b4cf; font-size:11px; line-height:1.65; }
+  .mini-game-screen p { max-width:450px; margin:0 0 5px; color:#a8b4cf; font-size:11px; line-height:1.65; }
   .mini-game-screen .screen-controls { color:#7f91b2; font-size:9px; line-height:1.6; }
   .mini-game-actions { display:flex; align-items:center; justify-content:space-between; gap:10px; margin:10px 0 6px; }
   .mini-game-hint { color:#8592af; font-size:9px; line-height:1.5; }
-  .mini-game-pad { display:none; justify-content:center; align-items:center; gap:8px; margin-top:10px; user-select:none; }
-  .mini-game-pad button { width:43px; height:39px; border:1px solid rgba(153,167,208,.18); border-radius:10px; background:rgba(35,47,75,.85); color:#dce7ff; font-size:17px; touch-action:none; }
-  .mini-game-pad button:active,.mini-game-pad button.pressed { border-color:rgba(103,232,249,.55); background:rgba(8,145,178,.3); }
+  .mini-game-controls { display:flex; justify-content:center; align-items:center; gap:9px; margin-top:10px; user-select:none; }
+  .mini-game-controls button { min-width:58px; height:38px; border:1px solid rgba(153,167,208,.18); border-radius:10px; background:rgba(35,47,75,.85); color:#dce7ff; font-size:14px; touch-action:none; }
+  .mini-game-controls button:active,.mini-game-controls button.pressed { border-color:rgba(103,232,249,.55); background:rgba(8,145,178,.3); }
   .mini-game-footer { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-top:10px; color:#73819f; font-size:9px; }
   @media(max-width:620px) {
     .mini-game-panel { padding:13px; }
-    #miniGameCanvas { height:300px; }
-    .mini-game-hud { grid-template-columns:repeat(3,minmax(0,1fr)); }
+    #miniGameCanvas { height:330px; }
     .mini-game-stat strong { font-size:18px; }
-    .mini-game-pad { display:flex; }
     .mini-game-footer { justify-content:center; text-align:center; }
   }
   @media(prefers-reduced-motion:reduce) { .mini-game-progress span { transition:none; } }
@@ -3380,40 +3376,36 @@ const HTML = `<!DOCTYPE html>
   <section class="mini-game-panel" role="dialog" aria-modal="true" aria-labelledby="miniGameTitle">
     <div class="mini-game-head">
       <div class="mini-game-brand">
-        <div class="mini-game-logo">✦</div>
-        <div><h2 id="miniGameTitle">NEBULA DRIFT</h2><p>ARCADE · STERNENFELD-EXPEDITION</p></div>
+        <div class="mini-game-logo">▱</div>
+        <div><h2 id="miniGameTitle">NEON BREAKER</h2><p>ARCADE · BRICK-BREAKER CHALLENGE</p></div>
       </div>
       <button class="btn btn-quiet" id="miniGameClose" type="button">Schließen</button>
     </div>
     <div class="mini-game-hud">
       <div class="mini-game-stat score"><span>Punkte</span><strong id="miniGameScore">0</strong></div>
-      <div class="mini-game-stat"><span>Zeit</span><strong id="miniGameTime">60</strong></div>
-      <div class="mini-game-stat"><span>Welle</span><strong id="miniGameWave">1</strong></div>
+      <div class="mini-game-stat"><span>Level</span><strong id="miniGameLevel">1</strong></div>
       <div class="mini-game-stat lives"><span>Leben</span><strong id="miniGameLives">♥♥♥</strong></div>
       <div class="mini-game-stat"><span>Rekord</span><strong id="miniGameBest">0</strong></div>
     </div>
-    <div class="mini-game-progress"><span id="miniGameProgress"></span></div>
     <div class="mini-game-stage" id="miniGameStage">
-      <canvas id="miniGameCanvas" aria-label="Nebula Drift Spielfeld"></canvas>
+      <canvas id="miniGameCanvas" aria-label="Neon Breaker Spielfeld"></canvas>
       <div class="mini-game-screen" id="miniGameScreen">
-        <div class="screen-icon" id="miniGameScreenIcon">✦</div>
-        <h3 id="miniGameHeadline">Bereit zum Abheben?</h3>
-        <p id="miniGameInstruction">Steuere dein Schiff, sammle Sternenenergie und weiche Asteroiden aus. Halte 60 Sekunden durch und knacke deinen Rekord!</p>
-        <div class="screen-controls">STEUERUNG: WASD oder PFEILTASTEN · Auf Mobilgeräten die Richtungstasten nutzen</div>
-        <button class="btn btn-primary" id="miniGameStartButton" type="button">Expedition starten</button>
+        <div class="screen-icon" id="miniGameScreenIcon">▱</div>
+        <h3 id="miniGameHeadline">Bereit für Neon Breaker?</h3>
+        <p id="miniGameInstruction">Halte den Energieball in der Luft und räume alle Neon-Blöcke ab. Goldene Blöcke brauchen mehrere Treffer. Sammle Power-ups und baue Combos!</p>
+        <div class="screen-controls">SCHLÄGER: Maus / Touch oder A-D / PFEILTASTEN · BALL: Leertaste oder Klick · PAUSE: P</div>
+        <button class="btn btn-primary" id="miniGameStartButton" type="button">Spiel starten</button>
       </div>
     </div>
     <div class="mini-game-actions">
-      <span class="mini-game-hint">✦ Sternenenergie = Punkte · ◈ Schild = Schutz · Asteroiden kosten Leben</span>
+      <span class="mini-game-hint">◈ Breit · ✦ Multi-Ball · ❄ Slow-Mo · ♥ Extra-Leben</span>
       <button class="btn btn-quiet" id="miniGamePauseButton" type="button">Ⅱ Pause</button>
     </div>
-    <div class="mini-game-pad" id="miniGamePad" aria-label="Touch-Steuerung">
-      <button type="button" data-dir="up" aria-label="Nach oben">▲</button>
-      <button type="button" data-dir="left" aria-label="Nach links">◀</button>
-      <button type="button" data-dir="down" aria-label="Nach unten">▼</button>
-      <button type="button" data-dir="right" aria-label="Nach rechts">▶</button>
+    <div class="mini-game-controls" id="miniGameControls">
+      <button type="button" data-dir="left" aria-label="Schläger nach links">◀ Links</button>
+      <button type="button" data-dir="right" aria-label="Schläger nach rechts">Rechts ▶</button>
     </div>
-    <div class="mini-game-footer"><span>Jede Runde läuft nur lokal im Dashboard.</span><span>Highscore gilt bis zum Schließen der App.</span></div>
+    <div class="mini-game-footer"><span>Power-ups fallen aus besonderen Blöcken.</span><span>Highscore gilt bis zum Schließen der App.</span></div>
   </section>
 </div>
 
@@ -3424,7 +3416,6 @@ const HTML = `<!DOCTYPE html>
   const previousChannelTotals = new Map();
   let firstStateReceived = false;
 
-  const MINI_GAME_DURATION_MS = 60000;
   let secretTitleClicks = 0;
   let secretTitleResetTimer = null;
   let miniGameBestScore = 0;
@@ -3436,357 +3427,378 @@ const HTML = `<!DOCTYPE html>
   let miniGameWidth = 0;
   let miniGameHeight = 0;
   let miniGameState = null;
-  const miniGameKeys = { up:false, down:false, left:false, right:false };
-  let miniGameStars = [];
+  const miniGameKeys = { left:false, right:false };
+  const MINI_GAME_COLUMNS = 9;
 
-  function createMiniGameState() {
+  function makeMiniGameBricks(level) {
+    const rows = Math.min(8,4+Math.floor((level-1)/2));
+    const gap = 6;
+    const margin = 18;
+    const width = (miniGameWidth-margin*2-gap*(MINI_GAME_COLUMNS-1))/MINI_GAME_COLUMNS;
+    const bricks = [];
+    for(let row=0;row<rows;row++){
+      for(let col=0;col<MINI_GAME_COLUMNS;col++){
+        if(level>2 && (row+col+level)%13===0)continue;
+        const maxHp = (level>=2 && (row*3+col+level)%5===0 ? 2:1) +
+          (level>=5 && row===0 && col%3===1 ? 1:0);
+        bricks.push({
+          x:margin+col*(width+gap),y:42+row*25,w:width,h:18,
+          hp:maxHp,maxHp,kind:maxHp>=3?'gold':(maxHp===2?'armored':'normal')
+        });
+      }
+    }
+    return bricks;
+  }
+
+  function createMiniGameState(level=1,score=0,lives=3){
+    const paddle={x:miniGameWidth/2,y:miniGameHeight-29,w:112,h:11,baseW:112};
     return {
-      phase:'ready', elapsed:0, score:0, lives:3, shields:0, wave:1, combo:0,
-      comboUntil:0, lastCollectAt:-10, pickupSpawn:0, hazardSpawn:0, shieldSpawn:0,
-      player:{x:miniGameWidth/2,y:miniGameHeight*.76,radius:13,speed:255,invulnerable:0},
-      objects:[], particles:[]
+      level,score,lives,combo:0,comboUntil:0,elapsed:0,
+      paddle,balls:[{x:paddle.x,y:paddle.y-12,vx:0,vy:0,r:7,stuck:true}],
+      bricks:makeMiniGameBricks(level),drops:[],particles:[],
+      wideUntil:0,slowUntil:0,servePending:true,flashText:'',flashUntil:0
     };
   }
 
-  function clearMiniGameInput() {
-    Object.keys(miniGameKeys).forEach(key => { miniGameKeys[key] = false; });
-    document.querySelectorAll('.mini-game-pad button').forEach(button => button.classList.remove('pressed'));
+  function clearMiniGameInput(){
+    miniGameKeys.left=false;miniGameKeys.right=false;
+    $('miniGameControls').querySelectorAll('button').forEach(button=>button.classList.remove('pressed'));
   }
 
-  function updateMiniGameHud() {
-    if (!miniGameState) return;
-    $('miniGameScore').textContent = String(miniGameState.score);
-    $('miniGameTime').textContent = String(Math.max(0, Math.ceil((MINI_GAME_DURATION_MS/1000)-miniGameState.elapsed)));
-    $('miniGameWave').textContent = String(miniGameState.wave);
-    $('miniGameLives').textContent = '♥'.repeat(Math.max(0,miniGameState.lives)) + '♡'.repeat(Math.max(0,3-miniGameState.lives));
-    $('miniGameBest').textContent = String(miniGameBestScore);
-    $('miniGameProgress').style.width = Math.max(0,100-(miniGameState.elapsed/(MINI_GAME_DURATION_MS/1000))*100) + '%';
+  function updateMiniGameHud(){
+    if(!miniGameState)return;
+    $('miniGameScore').textContent=String(miniGameState.score);
+    $('miniGameLevel').textContent=String(miniGameState.level);
+    $('miniGameLives').textContent='♥'.repeat(Math.max(0,miniGameState.lives))+'♡'.repeat(Math.max(0,3-miniGameState.lives));
+    $('miniGameBest').textContent=String(miniGameBestScore);
   }
 
-  function showMiniGameScreen(icon, heading, message, buttonText) {
-    $('miniGameScreenIcon').textContent = icon;
-    $('miniGameHeadline').textContent = heading;
-    $('miniGameInstruction').textContent = message;
-    $('miniGameStartButton').textContent = buttonText;
-    $('miniGameScreen').hidden = false;
+  function showMiniGameScreen(icon,heading,message,buttonText){
+    $('miniGameScreenIcon').textContent=icon;
+    $('miniGameHeadline').textContent=heading;
+    $('miniGameInstruction').textContent=message;
+    $('miniGameStartButton').textContent=buttonText;
+    $('miniGameScreen').hidden=false;
   }
 
-  function resizeMiniGameCanvas() {
-    if (!miniGameCanvas) return;
-    const rect = miniGameCanvas.getBoundingClientRect();
-    const dpr = Math.min(2,window.devicePixelRatio || 1);
-    miniGameWidth = Math.max(280,rect.width);
-    miniGameHeight = Math.max(240,rect.height);
-    miniGameCanvas.width = Math.round(miniGameWidth*dpr);
-    miniGameCanvas.height = Math.round(miniGameHeight*dpr);
-    miniGameContext = miniGameCanvas.getContext('2d');
+  function resizeMiniGameCanvas(){
+    if(!miniGameCanvas)return;
+    const rect=miniGameCanvas.getBoundingClientRect();
+    const dpr=Math.min(2,window.devicePixelRatio||1);
+    miniGameWidth=Math.max(300,rect.width);
+    miniGameHeight=Math.max(260,rect.height);
+    miniGameCanvas.width=Math.round(miniGameWidth*dpr);
+    miniGameCanvas.height=Math.round(miniGameHeight*dpr);
+    miniGameContext=miniGameCanvas.getContext('2d');
     miniGameContext.setTransform(dpr,0,0,dpr,0,0);
-    miniGameStars = Array.from({length:72},() => ({
-      x:Math.random()*miniGameWidth,
-      y:Math.random()*miniGameHeight,
-      size:.35+Math.random()*1.35,
-      speed:8+Math.random()*22,
-      alpha:.2+Math.random()*.65
-    }));
-    if (miniGameState && miniGameState.player) {
-      miniGameState.player.x = Math.min(miniGameWidth-18,Math.max(18,miniGameState.player.x));
-      miniGameState.player.y = Math.min(miniGameHeight-18,Math.max(18,miniGameState.player.y));
+    if(miniGameState){
+      const oldWidth=miniGameState.paddle.w;
+      miniGameState.paddle.x=Math.max(miniGameState.paddle.w/2,Math.min(miniGameWidth-miniGameState.paddle.w/2,miniGameState.paddle.x));
+      for(const ball of miniGameState.balls){
+        if(ball.stuck){ball.x=miniGameState.paddle.x;ball.y=miniGameState.paddle.y-12;}
+        else ball.x=Math.max(ball.r,Math.min(miniGameWidth-ball.r,ball.x));
+      }
+      if(oldWidth!==miniGameState.paddle.w)miniGameState.paddle.w=oldWidth;
+      miniGameState.paddle.y=miniGameHeight-29;
+      miniGameState.bricks=miniGameState.bricks.map(brick=>({...brick,x:Math.max(8,Math.min(miniGameWidth-brick.w-8,brick.x))}));
     }
-    drawMiniGame(0);
+    drawMiniGame();
   }
 
-  function openMiniGame() {
+  function openMiniGame(){
     stopMiniGameLoop();
-    miniGameCanvas = $('miniGameCanvas');
-    miniGameState = createMiniGameState();
-    miniGamePhase = 'ready';
-    $('miniGameOverlay').hidden = false;
-    $('miniGamePauseButton').textContent = 'Ⅱ Pause';
+    miniGameCanvas=$('miniGameCanvas');
+    miniGameState=null;
+    miniGamePhase='ready';
+    $('miniGameOverlay').hidden=false;
+    $('miniGamePauseButton').textContent='Ⅱ Pause';
     clearMiniGameInput();
     resizeMiniGameCanvas();
-    updateMiniGameHud();
-    showMiniGameScreen('✦','Bereit zum Abheben?','Sammle Sternenenergie, weiche Asteroiden aus und sichere dir Schutzschilde. Halte 60 Sekunden durch; jede neue Welle wird schneller!','Expedition starten');
+    $('miniGameScore').textContent='0';
+    $('miniGameLevel').textContent='1';
+    $('miniGameLives').textContent='♥♥♥';
+    $('miniGameBest').textContent=String(miniGameBestScore);
+    showMiniGameScreen('▱','Bereit für Neon Breaker?','Steuere den Schläger, halte den Ball im Spiel und zerstöre die Blöcke. Sammle Power-ups und baue Combos für Bonuspunkte!','Spiel starten');
     $('miniGameStartButton').focus();
   }
 
-  function stopMiniGameLoop() {
-    if (miniGameFrame) cancelAnimationFrame(miniGameFrame);
-    miniGameFrame = 0;
-    miniGameLastFrameAt = 0;
+  function stopMiniGameLoop(){
+    if(miniGameFrame)cancelAnimationFrame(miniGameFrame);
+    miniGameFrame=0;
+    miniGameLastFrameAt=0;
     clearMiniGameInput();
   }
 
-  function registerSecretTitleClick() {
-    secretTitleClicks += 1;
-    if (secretTitleResetTimer) clearTimeout(secretTitleResetTimer);
-    if (secretTitleClicks >= 5) {
-      secretTitleClicks = 0;
-      secretTitleResetTimer = null;
-      openMiniGame();
-      return;
+  function registerSecretTitleClick(){
+    secretTitleClicks+=1;
+    if(secretTitleResetTimer)clearTimeout(secretTitleResetTimer);
+    if(secretTitleClicks>=5){
+      secretTitleClicks=0;secretTitleResetTimer=null;openMiniGame();return;
     }
-    secretTitleResetTimer = setTimeout(() => {
-      secretTitleClicks = 0;
-      secretTitleResetTimer = null;
-    },3500);
+    secretTitleResetTimer=setTimeout(()=>{secretTitleClicks=0;secretTitleResetTimer=null;},3500);
   }
 
-  const secretGameTrigger = $('secretGameTrigger');
+  const secretGameTrigger=$('secretGameTrigger');
   secretGameTrigger.addEventListener('click',registerSecretTitleClick);
-  secretGameTrigger.addEventListener('keydown',(event) => {
-    if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault();
-      registerSecretTitleClick();
-    }
+  secretGameTrigger.addEventListener('keydown',event=>{
+    if(event.key==='Enter'||event.key===' '){event.preventDefault();registerSecretTitleClick();}
   });
 
-  function spawnMiniGameObject(type) {
-    const radius = type === 'meteor' ? 13+Math.random()*11 : (type === 'shield' ? 11 : 9);
-    const wave = miniGameState.wave;
-    miniGameState.objects.push({
-      type,
-      x:radius+Math.random()*Math.max(1,miniGameWidth-radius*2),
-      y:-radius-4,
-      radius,
-      vx:(Math.random()-.5)*(type==='meteor'?46:18),
-      vy:type==='meteor' ? 105+wave*17+Math.random()*35 : 72+wave*11+Math.random()*28,
-      rotation:Math.random()*Math.PI*2,
-      spin:(Math.random()-.5)*2.2,
-      phase:Math.random()*Math.PI*2
-    });
+  function launchMiniGameBall(){
+    if(!miniGameState||miniGamePhase!=='running')return;
+    const stuck=miniGameState.balls.filter(ball=>ball.stuck);
+    for(const ball of stuck){
+      const angle=(Math.random()-.5)*.8;
+      const speed=310+miniGameState.level*18;
+      ball.vx=Math.sin(angle)*speed;
+      ball.vy=-Math.cos(angle)*speed;
+      ball.stuck=false;
+    }
+    miniGameState.servePending=false;
   }
 
-  function addMiniGameParticles(x,y,count,color) {
+  function addMiniGameParticles(x,y,count,color){
     for(let i=0;i<count;i++){
       const angle=Math.random()*Math.PI*2;
-      const speed=35+Math.random()*135;
+      const speed=45+Math.random()*150;
       miniGameState.particles.push({
         x,y,vx:Math.cos(angle)*speed,vy:Math.sin(angle)*speed,
-        life:.35+Math.random()*.55,maxLife:.9,size:1.5+Math.random()*3,color
+        life:.25+Math.random()*.55,maxLife:.8,size:1.4+Math.random()*3,color
       });
     }
   }
 
-  function collectMiniGameObject(object) {
-    if(object.type==='shield'){
-      miniGameState.shields=Math.min(2,miniGameState.shields+1);
-      miniGameState.score+=5;
-      addMiniGameParticles(object.x,object.y,15,'#67e8f9');
-      return;
-    }
-    if(miniGameState.elapsed-miniGameState.lastCollectAt<=1.8) miniGameState.combo+=1;
-    else miniGameState.combo=1;
-    miniGameState.lastCollectAt=miniGameState.elapsed;
-    miniGameState.comboUntil=miniGameState.elapsed+1.8;
-    const points=10+Math.min(5,miniGameState.combo-1)*3;
-    miniGameState.score+=points;
-    addMiniGameParticles(object.x,object.y,12,'#c4b5fd');
+  function makeMiniGameDrop(brick){
+    if(Math.random()>.19)return;
+    const types=['wide','multi','slow','life'];
+    const weights=[.36,.30,.25,.09];
+    let roll=Math.random(),type='wide';
+    for(let i=0;i<types.length;i++){roll-=weights[i];if(roll<=0){type=types[i];break;}}
+    miniGameState.drops.push({x:brick.x+brick.w/2,y:brick.y+brick.h/2,type,vy:105,r:11});
   }
 
-  function hitMiniGameHazard(object) {
-    if(miniGameState.player.invulnerable>0) return;
-    if(miniGameState.shields>0){
-      miniGameState.shields-=1;
-      addMiniGameParticles(object.x,object.y,22,'#67e8f9');
-    } else {
-      miniGameState.lives-=1;
-      miniGameState.combo=0;
-      miniGameState.player.invulnerable=1.25;
-      addMiniGameParticles(miniGameState.player.x,miniGameState.player.y,18,'#fb7185');
+  function applyMiniGameDrop(drop){
+    const state=miniGameState;
+    if(drop.type==='wide'){
+      state.wideUntil=state.elapsed+10;
+      state.paddle.w=state.paddle.baseW*1.55;
+    }else if(drop.type==='multi'){
+      const source=state.balls.find(ball=>!ball.stuck)||state.balls[0];
+      if(source){
+        for(const angle of [-.42,.42]){
+          const speed=Math.hypot(source.vx,source.vy)||340;
+          state.balls.push({x:source.x,y:source.y,vx:source.vx*Math.cos(angle)-source.vy*Math.sin(angle),vy:source.vx*Math.sin(angle)+source.vy*Math.cos(angle),r:source.r,stuck:false});
+        }
+      }
+    }else if(drop.type==='slow'){
+      state.slowUntil=state.elapsed+8;
+    }else if(drop.type==='life'){
+      state.lives=Math.min(5,state.lives+1);
     }
-    object.remove=true;
+    state.flashText=({wide:'BREITER SCHLÄGER!',multi:'MULTI-BALL!',slow:'ZEITLUPE!',life:'EXTRA-LEBEN!'})[drop.type];
+    state.flashUntil=state.elapsed+1.4;
+    addMiniGameParticles(drop.x,drop.y,18,drop.type==='life'?'#fb7185':'#67e8f9');
     updateMiniGameHud();
-    if(miniGameState.lives<=0) finishMiniGame();
   }
 
-  function updateMiniGame(delta) {
+  function breakMiniGameBrick(brick){
+    const state=miniGameState;
+    brick.hp-=1;
+    addMiniGameParticles(brick.x+brick.w/2,brick.y+brick.h/2,brick.hp<=0?13:6,brick.kind==='gold'?'#fbbf24':'#67e8f9');
+    if(brick.hp>0)return;
+    const index=state.bricks.indexOf(brick);
+    if(index>=0)state.bricks.splice(index,1);
+    state.combo=state.elapsed<=state.comboUntil?state.combo+1:1;
+    state.comboUntil=state.elapsed+2.2;
+    state.score+=10*Math.min(6,state.combo);
+    makeMiniGameDrop(brick);
+    if(state.bricks.length===0){
+      state.score+=100+state.level*25;
+      state.level+=1;
+      state.bricks=makeMiniGameBricks(state.level);
+      state.balls=[{x:state.paddle.x,y:state.paddle.y-12,vx:0,vy:0,r:7,stuck:true}];
+      state.servePending=true;
+      state.flashText='LEVEL '+state.level+' · +BONUS';
+      state.flashUntil=state.elapsed+2;
+    }
+  }
+
+  function updateMiniGame(delta){
     const state=miniGameState;
     state.elapsed+=delta;
-    state.wave=Math.min(4,1+Math.floor(state.elapsed/15));
-    const player=state.player;
-    const dx=(miniGameKeys.right?1:0)-(miniGameKeys.left?1:0);
-    const dy=(miniGameKeys.down?1:0)-(miniGameKeys.up?1:0);
-    const length=Math.hypot(dx,dy)||1;
-    player.x=Math.max(player.radius,Math.min(miniGameWidth-player.radius,player.x+(dx/length)*player.speed*delta));
-    player.y=Math.max(player.radius,Math.min(miniGameHeight-player.radius,player.y+(dy/length)*player.speed*delta));
-    player.invulnerable=Math.max(0,player.invulnerable-delta);
-
-    state.pickupSpawn+=delta;
-    state.hazardSpawn+=delta;
-    state.shieldSpawn+=delta;
-    if(state.pickupSpawn>=.82){
-      state.pickupSpawn=0;
-      spawnMiniGameObject('orb');
+    const paddle=state.paddle;
+    const speed=440;
+    const direction=(miniGameKeys.right?1:0)-(miniGameKeys.left?1:0);
+    paddle.x=Math.max(paddle.w/2+5,Math.min(miniGameWidth-paddle.w/2-5,paddle.x+direction*speed*delta));
+    if(state.wideUntil<=state.elapsed)paddle.w=paddle.baseW;
+    if(state.servePending){
+      for(const ball of state.balls.filter(item=>item.stuck)){ball.x=paddle.x;ball.y=paddle.y-12;}
     }
-    const hazardInterval=Math.max(.72,2.15-(state.wave-1)*.34);
-    if(state.hazardSpawn>=hazardInterval){
-      state.hazardSpawn=0;
-      spawnMiniGameObject('meteor');
-    }
-    if(state.shieldSpawn>=12 && state.shields<2){
-      state.shieldSpawn=0;
-      spawnMiniGameObject('shield');
-    }
-
-    for(const object of state.objects){
-      object.x+=object.vx*delta+Math.sin(state.elapsed*1.7+object.phase)*8*delta;
-      object.y+=object.vy*delta;
-      object.rotation+=object.spin*delta;
-      const distance=Math.hypot(object.x-player.x,object.y-player.y);
-      if(distance<object.radius+player.radius*.78){
-        if(object.type==='meteor') hitMiniGameHazard(object);
-        else { collectMiniGameObject(object); object.remove=true; }
+    const slowFactor=state.slowUntil>state.elapsed?.68:1;
+    for(const ball of state.balls){
+      if(ball.stuck)continue;
+      const previousX=ball.x,previousY=ball.y;
+      ball.x+=ball.vx*delta*slowFactor;
+      ball.y+=ball.vy*delta*slowFactor;
+      if(ball.x-ball.r<0){ball.x=ball.r;ball.vx=Math.abs(ball.vx);}
+      if(ball.x+ball.r>miniGameWidth){ball.x=miniGameWidth-ball.r;ball.vx=-Math.abs(ball.vx);}
+      if(ball.y-ball.r<0){ball.y=ball.r;ball.vy=Math.abs(ball.vy);}
+      if(ball.vy>0&&ball.y+ball.r>=paddle.y&&ball.y-ball.r<=paddle.y+paddle.h&&ball.x>=paddle.x-paddle.w/2-ball.r&&ball.x<=paddle.x+paddle.w/2+ball.r){
+        const offset=Math.max(-1,Math.min(1,(ball.x-paddle.x)/(paddle.w/2)));
+        const angle=offset*1.05;
+        const speedNow=Math.min(570,Math.hypot(ball.vx,ball.vy)*1.025);
+        ball.vx=Math.sin(angle)*speedNow;
+        ball.vy=-Math.cos(angle)*speedNow;
+        ball.y=paddle.y-ball.r-1;
+        addMiniGameParticles(ball.x,paddle.y,3,'#a5f3fc');
       }
-      if(object.y>miniGameHeight+object.radius+8 || object.x<-40 || object.x>miniGameWidth+40) object.remove=true;
+      for(const brick of state.bricks){
+        const nearestX=Math.max(brick.x,Math.min(ball.x,brick.x+brick.w));
+        const nearestY=Math.max(brick.y,Math.min(ball.y,brick.y+brick.h));
+        const dx=ball.x-nearestX,dy=ball.y-nearestY;
+        if(dx*dx+dy*dy<=ball.r*ball.r){
+          if(previousY+ball.r<=brick.y||previousY-ball.r>=brick.y+brick.h)ball.vy*=-1;
+          else ball.vx*=-1;
+          ball.y=previousY;ball.x=previousX;
+          breakMiniGameBrick(brick);
+          break;
+        }
+      }
+      if(ball.y-ball.r>miniGameHeight+10)ball.remove=true;
     }
-    state.objects=state.objects.filter(object=>!object.remove);
-
+    state.balls=state.balls.filter(ball=>!ball.remove);
+    if(state.balls.length===0){
+      state.lives-=1;
+      state.combo=0;
+      if(state.lives<=0){finishMiniGame();return;}
+      state.balls=[{x:paddle.x,y:paddle.y-12,vx:0,vy:0,r:7,stuck:true}];
+      state.servePending=true;
+      state.flashText='LEBEN VERLOREN · LEERTASTE';
+      state.flashUntil=state.elapsed+2;
+    }
+    for(const drop of state.drops){
+      drop.y+=drop.vy*delta;
+      if(drop.y+drop.r>=paddle.y-2&&drop.y-drop.r<=paddle.y+paddle.h&&drop.x>=paddle.x-paddle.w/2&&drop.x<=paddle.x+paddle.w/2){
+        applyMiniGameDrop(drop);drop.remove=true;
+      }else if(drop.y>miniGameHeight+20)drop.remove=true;
+    }
+    state.drops=state.drops.filter(drop=>!drop.remove);
     for(const particle of state.particles){
-      particle.x+=particle.vx*delta;
-      particle.y+=particle.vy*delta;
-      particle.vx*=Math.pow(.08,delta);
-      particle.vy*=Math.pow(.08,delta);
-      particle.life-=delta;
+      particle.x+=particle.vx*delta;particle.y+=particle.vy*delta;
+      particle.vx*=Math.pow(.08,delta);particle.vy*=Math.pow(.08,delta);particle.life-=delta;
     }
     state.particles=state.particles.filter(particle=>particle.life>0);
-    if(state.elapsed>state.comboUntil) state.combo=0;
+    if(state.elapsed>state.comboUntil)state.combo=0;
     updateMiniGameHud();
-    if(state.elapsed>=MINI_GAME_DURATION_MS/1000) finishMiniGame();
   }
 
-  function drawMiniGame(time) {
-    if(!miniGameContext) return;
-    const ctx=miniGameContext;
-    const width=miniGameWidth,height=miniGameHeight;
-    ctx.clearRect(0,0,width,height);
-    const bg=ctx.createLinearGradient(0,0,width,height);
-    bg.addColorStop(0,'#101d39'); bg.addColorStop(.52,'#0a1228'); bg.addColorStop(1,'#080d1b');
-    ctx.fillStyle=bg; ctx.fillRect(0,0,width,height);
+  function drawMiniGame(){
+    if(!miniGameContext)return;
+    const ctx=miniGameContext,w=miniGameWidth,h=miniGameHeight;
+    ctx.clearRect(0,0,w,h);
+    const bg=ctx.createLinearGradient(0,0,w,h);
+    bg.addColorStop(0,'#101d39');bg.addColorStop(.55,'#0a1228');bg.addColorStop(1,'#080d1b');
+    ctx.fillStyle=bg;ctx.fillRect(0,0,w,h);
+    ctx.strokeStyle='rgba(103,232,249,.045)';ctx.lineWidth=1;
+    for(let x=0;x<w;x+=32){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,h);ctx.stroke();}
+    for(let y=0;y<h;y+=32){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke();}
 
-    for(const star of miniGameStars){
-      const twinkle=.55+.45*Math.sin(time*.0015+star.x);
-      ctx.globalAlpha=star.alpha*twinkle;
-      ctx.fillStyle='#dbeafe';
-      ctx.beginPath(); ctx.arc(star.x,star.y,star.size,0,Math.PI*2); ctx.fill();
+    if(!miniGameState){
+      ctx.fillStyle='#64748b';ctx.font='12px sans-serif';ctx.textAlign='center';ctx.fillText('NEON BREAKER',w/2,h/2);
+      return;
+    }
+    for(const brick of miniGameState.bricks){
+      const colors=brick.kind==='gold'?['#fbbf24','#b45309']:brick.kind==='armored'?['#c4b5fd','#6d28d9']:['#67e8f9','#0e7490'];
+      const gradient=ctx.createLinearGradient(brick.x,brick.y,brick.x,brick.y+brick.h);
+      gradient.addColorStop(0,colors[0]);gradient.addColorStop(1,colors[1]);
+      ctx.shadowBlur=brick.hp>1?12:7;ctx.shadowColor=colors[0];
+      ctx.fillStyle=gradient;
+      ctx.beginPath();ctx.roundRect(brick.x,brick.y,brick.w,brick.h,5);ctx.fill();
+      ctx.shadowBlur=0;
+      ctx.strokeStyle='rgba(255,255,255,.32)';ctx.lineWidth=1;ctx.stroke();
+      if(brick.hp>1){
+        ctx.fillStyle='rgba(10,14,30,.8)';ctx.font='bold 10px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
+        ctx.fillText(String(brick.hp),brick.x+brick.w/2,brick.y+brick.h/2);
+      }
+    }
+    for(const drop of miniGameState.drops){
+      const labels={wide:'W',multi:'M',slow:'S',life:'+'};
+      const colors={wide:'#67e8f9',multi:'#c4b5fd',slow:'#93c5fd',life:'#fb7185'};
+      ctx.shadowBlur=14;ctx.shadowColor=colors[drop.type];
+      ctx.fillStyle=colors[drop.type];ctx.beginPath();ctx.arc(drop.x,drop.y,drop.r,0,Math.PI*2);ctx.fill();
+      ctx.shadowBlur=0;ctx.fillStyle='#07111f';ctx.font='900 11px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(labels[drop.type],drop.x,drop.y+1);
+    }
+    for(const p of miniGameState.particles){
+      ctx.globalAlpha=Math.max(0,p.life/p.maxLife);ctx.fillStyle=p.color;
+      ctx.beginPath();ctx.arc(p.x,p.y,p.size,0,Math.PI*2);ctx.fill();
     }
     ctx.globalAlpha=1;
-    ctx.strokeStyle='rgba(103,232,249,.055)';
-    ctx.lineWidth=1;
-    for(let x=0;x<width;x+=42){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,height);ctx.stroke();}
-    for(let y=0;y<height;y+=42){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(width,y);ctx.stroke();}
-
-    if(!miniGameState) return;
-    for(const object of miniGameState.objects){
-      ctx.save();ctx.translate(object.x,object.y);ctx.rotate(object.rotation);
-      if(object.type==='meteor'){
-        const r=object.radius;
-        ctx.shadowBlur=14;ctx.shadowColor='rgba(251,146,60,.55)';
-        const gradient=ctx.createRadialGradient(-r*.3,-r*.35,2,0,0,r*1.2);
-        gradient.addColorStop(0,'#fcd6a5');gradient.addColorStop(.35,'#9b806f');gradient.addColorStop(1,'#3f465d');
-        ctx.fillStyle=gradient;ctx.beginPath();
-        for(let i=0;i<9;i++){
-          const a=(Math.PI*2/9)*i;
-          const variation=.78+.22*Math.sin(i*12.7+object.phase);
-          const x=Math.cos(a)*r*variation,y=Math.sin(a)*r*variation;
-          if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);
-        }
-        ctx.closePath();ctx.fill();ctx.shadowBlur=0;
-        ctx.strokeStyle='rgba(255,230,200,.22)';ctx.lineWidth=1;ctx.stroke();
-      }else if(object.type==='shield'){
-        ctx.shadowBlur=18;ctx.shadowColor='#22d3ee';ctx.fillStyle='#a5f3fc';
-        ctx.beginPath();ctx.moveTo(0,-object.radius);ctx.lineTo(object.radius*.8,0);ctx.lineTo(0,object.radius);ctx.lineTo(-object.radius*.8,0);ctx.closePath();ctx.fill();
-        ctx.fillStyle='#0e7490';ctx.font='bold 11px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('S',0,0);
-      }else{
-        ctx.shadowBlur=18;ctx.shadowColor='#c4b5fd';
-        ctx.fillStyle='#e9d5ff';ctx.beginPath();
-        for(let i=0;i<10;i++){
-          const a=-Math.PI/2+i*Math.PI/5;
-          const r=object.radius*(i%2===0?1:.45);
-          if(i===0)ctx.moveTo(Math.cos(a)*r,Math.sin(a)*r);else ctx.lineTo(Math.cos(a)*r,Math.sin(a)*r);
-        }
-        ctx.closePath();ctx.fill();ctx.shadowBlur=0;
-      }
-      ctx.restore();
+    const paddle=miniGameState.paddle;
+    const pg=ctx.createLinearGradient(paddle.x-paddle.w/2,paddle.y,paddle.x+paddle.w/2,paddle.y+paddle.h);
+    pg.addColorStop(0,'#67e8f9');pg.addColorStop(.5,'#c4b5fd');pg.addColorStop(1,'#818cf8');
+    ctx.shadowBlur=18;ctx.shadowColor='#67e8f9';ctx.fillStyle=pg;
+    ctx.beginPath();ctx.roundRect(paddle.x-paddle.w/2,paddle.y,paddle.w,paddle.h,7);ctx.fill();ctx.shadowBlur=0;
+    for(const ball of miniGameState.balls){
+      ctx.shadowBlur=18;ctx.shadowColor='#fff';ctx.fillStyle='#f8fafc';
+      ctx.beginPath();ctx.arc(ball.x,ball.y,ball.r,0,Math.PI*2);ctx.fill();ctx.shadowBlur=0;
+      ctx.fillStyle='#67e8f9';ctx.beginPath();ctx.arc(ball.x-2,ball.y-2,ball.r*.42,0,Math.PI*2);ctx.fill();
     }
-
-    for(const particle of miniGameState.particles){
-      ctx.globalAlpha=Math.max(0,particle.life/particle.maxLife);
-      ctx.fillStyle=particle.color;ctx.beginPath();ctx.arc(particle.x,particle.y,particle.size,0,Math.PI*2);ctx.fill();
+    if(miniGameState.combo>1){
+      ctx.fillStyle='#f0abfc';ctx.font='900 12px sans-serif';ctx.textAlign='center';
+      ctx.fillText('COMBO x'+miniGameState.combo,w/2,h-9);
     }
-    ctx.globalAlpha=1;
-
-    const player=miniGameState.player;
-    if(player.invulnerable<=0 || Math.floor(time/90)%2===0){
-      ctx.save();ctx.translate(player.x,player.y);
-      if(miniGameState.shields>0){
-        ctx.strokeStyle='rgba(103,232,249,.75)';ctx.lineWidth=2;ctx.shadowBlur=15;ctx.shadowColor='#22d3ee';
-        ctx.beginPath();ctx.arc(0,0,player.radius+8+Math.sin(time*.008)*2,0,Math.PI*2);ctx.stroke();
-      }
-      ctx.shadowBlur=20;ctx.shadowColor='#a78bfa';
-      const ship=ctx.createLinearGradient(0,-19,0,17);
-      ship.addColorStop(0,'#f0abfc');ship.addColorStop(.48,'#a5f3fc');ship.addColorStop(1,'#6366f1');
-      ctx.fillStyle=ship;ctx.beginPath();ctx.moveTo(0,-18);ctx.lineTo(14,14);ctx.lineTo(0,8);ctx.lineTo(-14,14);ctx.closePath();ctx.fill();
-      ctx.shadowBlur=9;ctx.shadowColor='#22d3ee';ctx.fillStyle='#67e8f9';
-      ctx.beginPath();ctx.ellipse(0,16,4,7+Math.sin(time*.025)*2,0,0,Math.PI*2);ctx.fill();
-      ctx.fillStyle='#312e81';ctx.beginPath();ctx.ellipse(0,-4,4,6,0,0,Math.PI*2);ctx.fill();
-      ctx.restore();
+    if(miniGameState.flashUntil>miniGameState.elapsed){
+      ctx.fillStyle='#f8fafc';ctx.font='900 14px sans-serif';ctx.textAlign='center';
+      ctx.shadowBlur=16;ctx.shadowColor='#67e8f9';
+      ctx.fillText(miniGameState.flashText,w/2,h*.60);ctx.shadowBlur=0;
     }
-    if(miniGameState.combo>1 && miniGameState.comboUntil>miniGameState.elapsed){
-      ctx.fillStyle='#c4b5fd';ctx.font='900 12px sans-serif';ctx.textAlign='center';
-      ctx.fillText('COMBO x'+miniGameState.combo,player.x,player.y-28);
-    }
-    if(miniGameState.shields>0){
-      ctx.fillStyle='#a5f3fc';ctx.font='bold 10px sans-serif';ctx.textAlign='left';
-      ctx.fillText('SCHILD '+miniGameState.shields,10,height-12);
+    if(miniGameState.servePending){
+      ctx.fillStyle='rgba(226,232,240,.76)';ctx.font='bold 11px sans-serif';ctx.textAlign='center';
+      ctx.fillText('KLICK ODER LEERTASTE ZUM START',w/2,h-51);
     }
   }
 
-  function miniGameLoop(timestamp) {
-    if(miniGamePhase!=='running') return;
-    const delta=Math.min(.034,Math.max(0,(timestamp-miniGameLastFrameAt)/1000));
+  function miniGameLoop(timestamp){
+    if(miniGamePhase!=='running')return;
+    const delta=Math.min(.032,Math.max(0,(timestamp-miniGameLastFrameAt)/1000));
     miniGameLastFrameAt=timestamp;
     updateMiniGame(delta);
-    drawMiniGame(timestamp);
-    if(miniGamePhase==='running') miniGameFrame=requestAnimationFrame(miniGameLoop);
+    drawMiniGame();
+    if(miniGamePhase==='running')miniGameFrame=requestAnimationFrame(miniGameLoop);
   }
 
-  function startMiniGame() {
+  function startMiniGame(){
     stopMiniGameLoop();
-    miniGameState=createMiniGameState();
+    miniGameState=createMiniGameState(1,0,3);
     miniGamePhase='running';
-    miniGameState.phase='running';
     $('miniGamePauseButton').textContent='Ⅱ Pause';
     $('miniGameScreen').hidden=true;
     resizeMiniGameCanvas();
-    miniGameLastFrameAt=performance.now();
     updateMiniGameHud();
+    miniGameLastFrameAt=performance.now();
     miniGameFrame=requestAnimationFrame(miniGameLoop);
   }
 
-  function finishMiniGame() {
-    if(miniGamePhase!=='running') return;
+  function finishMiniGame(){
+    if(miniGamePhase!=='running')return;
     miniGamePhase='over';
-    miniGameState.phase='over';
     stopMiniGameLoop();
     const isNewRecord=miniGameState.score>miniGameBestScore;
     miniGameBestScore=Math.max(miniGameBestScore,miniGameState.score);
     updateMiniGameHud();
     $('miniGamePauseButton').textContent='Ⅱ Pause';
-    showMiniGameScreen('🏁',miniGameState.lives>0?'Expedition geschafft!':'Dein Schiff braucht eine Pause',
-      'Du hast '+miniGameState.score+' Punkte erreicht'+(isNewRecord?' – neuer Session-Rekord!':' – Session-Rekord: '+miniGameBestScore+'.')+' Noch eine Runde?',
-      'Nochmal starten');
+    showMiniGameScreen('🏆',isNewRecord?'Neuer Highscore!':'Game Over',
+      'Du hast '+miniGameState.score+' Punkte und Level '+miniGameState.level+' erreicht. '+(isNewRecord?'Das ist dein neuer Session-Rekord!':'Session-Rekord: '+miniGameBestScore+'.'),
+      'Nochmal spielen');
   }
 
-  function toggleMiniGamePause() {
+  function toggleMiniGamePause(){
     if(miniGamePhase==='running'){
-      miniGamePhase='paused';
-      miniGameState.phase='paused';
-      stopMiniGameLoop();
+      miniGamePhase='paused';stopMiniGameLoop();
       $('miniGamePauseButton').textContent='▶ Weiter';
-      showMiniGameScreen('Ⅱ','Kurz durchatmen','Dein Schiff wartet im Sternenfeld. Drücke Weiter oder P, um fortzufahren.','Weiter');
+      showMiniGameScreen('Ⅱ','Pause','Dein Spielstand bleibt erhalten. Drücke Weiter oder P, um fortzufahren.','Weiter');
     }else if(miniGamePhase==='paused'){
       miniGamePhase='running';
-      miniGameState.phase='running';
       $('miniGamePauseButton').textContent='Ⅱ Pause';
       $('miniGameScreen').hidden=true;
       miniGameLastFrameAt=performance.now();
@@ -3794,48 +3806,64 @@ const HTML = `<!DOCTYPE html>
     }
   }
 
-  function setMiniGameDirection(direction,pressed,button) {
+  function setMiniGameKey(direction,pressed,button){
     miniGameKeys[direction]=pressed;
     if(button)button.classList.toggle('pressed',pressed);
   }
 
-  $('miniGameStartButton').addEventListener('click',() => {
+  function moveMiniGamePaddle(clientX){
+    if(!miniGameState||!miniGameCanvas)return;
+    const rect=miniGameCanvas.getBoundingClientRect();
+    const x=(clientX-rect.left)*(miniGameWidth/rect.width);
+    const half=miniGameState.paddle.w/2;
+    miniGameState.paddle.x=Math.max(half+5,Math.min(miniGameWidth-half-5,x));
+    if(miniGameState.servePending){
+      miniGameState.balls.forEach(ball=>{if(ball.stuck)ball.x=miniGameState.paddle.x;});
+    }
+  }
+
+  $('miniGameCanvas').addEventListener('pointermove',event=>{
+    if(miniGameOverlay.hidden || !miniGameState)return;
+    if(event.pointerType==='mouse'||event.buttons>0||event.pointerType==='touch')moveMiniGamePaddle(event.clientX);
+  });
+  $('miniGameCanvas').addEventListener('pointerdown',event=>{
+    if(miniGameOverlay.hidden)return;
+    moveMiniGamePaddle(event.clientX);
+    if(miniGamePhase==='running'&&miniGameState.servePending)launchMiniGameBall();
+  });
+  $('miniGameStartButton').addEventListener('click',()=>{
     if(miniGamePhase==='paused')toggleMiniGamePause();
-    else startMiniGame();
+    else if(miniGamePhase==='ready'||miniGamePhase==='over')startMiniGame();
   });
   $('miniGamePauseButton').addEventListener('click',toggleMiniGamePause);
-  $('miniGamePad').querySelectorAll('button[data-dir]').forEach(button=>{
-    const direction=button.dataset.dir;
-    button.addEventListener('pointerdown',event=>{
-      event.preventDefault();
-      setMiniGameDirection(direction,true,button);
-      if(button.setPointerCapture)button.setPointerCapture(event.pointerId);
-    });
-    const release=()=>setMiniGameDirection(direction,false,button);
+  $('miniGameControls').querySelectorAll('button[data-dir]').forEach(button=>{
+    const dir=button.dataset.dir;
+    const press=event=>{event.preventDefault();setMiniGameKey(dir,true,button);if(button.setPointerCapture)button.setPointerCapture(event.pointerId);};
+    const release=()=>setMiniGameKey(dir,false,button);
+    button.addEventListener('pointerdown',press);
     button.addEventListener('pointerup',release);
     button.addEventListener('pointercancel',release);
     button.addEventListener('lostpointercapture',release);
   });
 
-  const miniGameKeyMap={
-    ArrowUp:'up',KeyW:'up',ArrowDown:'down',KeyS:'down',
-    ArrowLeft:'left',KeyA:'left',ArrowRight:'right',KeyD:'right'
-  };
+  const miniGameKeyMap={ArrowLeft:'left',KeyA:'left',ArrowRight:'right',KeyD:'right'};
   document.addEventListener('keydown',event=>{
     if($('miniGameOverlay').hidden)return;
     if(event.code==='Escape'){closeMiniGame();return;}
     if(event.code==='KeyP'){event.preventDefault();toggleMiniGamePause();return;}
+    if(event.code==='Space'&&miniGamePhase==='running'&&miniGameState?.servePending){event.preventDefault();launchMiniGameBall();return;}
     const direction=miniGameKeyMap[event.code];
-    if(direction && miniGamePhase==='running'){event.preventDefault();setMiniGameDirection(direction,true);}
+    if(direction&&miniGamePhase==='running'){event.preventDefault();setMiniGameKey(direction,true);}
   });
   document.addEventListener('keyup',event=>{
     const direction=miniGameKeyMap[event.code];
-    if(direction)setMiniGameDirection(direction,false);
+    if(direction)setMiniGameKey(direction,false);
   });
 
-  function closeMiniGame() {
+  function closeMiniGame(){
     stopMiniGameLoop();
     miniGamePhase='ready';
+    miniGameState=null;
     $('miniGameOverlay').hidden=true;
   }
   $('miniGameClose').addEventListener('click',closeMiniGame);
@@ -3845,7 +3873,6 @@ const HTML = `<!DOCTYPE html>
   window.addEventListener('resize',()=>{
     if(!$('miniGameOverlay').hidden)resizeMiniGameCanvas();
   });
-
 
 
 
@@ -4500,7 +4527,7 @@ app.whenReady().then(() => {
     height: 940,
     minWidth: 960,
     minHeight: 700,
-    title: 'Twitch Claimer 1.9.5 · Nebula Dashboard',
+    title: 'Twitch Claimer 1.9.6 · Nebula Dashboard',
     show: false,
     webPreferences: { nodeIntegration: true, contextIsolation: false }
   });
