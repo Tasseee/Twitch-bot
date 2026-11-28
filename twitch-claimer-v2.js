@@ -1,4 +1,4 @@
-// Twitch Claimer 1.9.2 - Nebula Dashboard fuer zwei Accounts
+// Twitch Claimer 1.9.3 - Nebula Dashboard fuer zwei Accounts
 // Start: npx electron twitch-claimer-v2.js
 
 const { app, BrowserWindow, ipcMain, shell, powerSaveBlocker, clipboard, dialog, Notification } = require('electron');
@@ -79,6 +79,7 @@ let saveDebounceTimer = null;
 let saveWriteBusy = false;
 let saveRevision = 0;
 let savedRevision = 0;
+let quitSaveWaitActive = false;
 let stateDebounceTimer = null;
 let statsCache = null;
 let statsCacheAt = 0;
@@ -286,9 +287,15 @@ async function flushDataSave() {
   try {
     prepareDataForSave();
     const serialized = JSON.stringify(data, null, 2);
-    const tempFile = DATA_FILE + '.tmp';
+    const tempFile = DATA_FILE + '.tmp-' + process.pid + '-' + revision;
     await fs.promises.mkdir(path.dirname(DATA_FILE), { recursive: true });
     await fs.promises.writeFile(tempFile, serialized, 'utf8');
+    // Ein während des Schreibens neuerer Stand darf nicht durch einen alten
+    // Snapshot überschrieben werden. Beim Beenden übernimmt der synchrone Flush.
+    if (quitting || revision !== saveRevision) {
+      await fs.promises.unlink(tempFile).catch(() => {});
+      return false;
+    }
     await fs.promises.rename(tempFile, DATA_FILE);
     savedRevision = revision;
     return true;
@@ -311,7 +318,7 @@ function flushDataSaveSync() {
   try {
     if (saveDebounceTimer) { clearTimeout(saveDebounceTimer); saveDebounceTimer = null; }
     prepareDataForSave();
-    const tempFile = DATA_FILE + '.tmp';
+    const tempFile = DATA_FILE + '.tmp-sync-' + process.pid;
     fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
     fs.writeFileSync(tempFile, JSON.stringify(data, null, 2), 'utf8');
     fs.renameSync(tempFile, DATA_FILE);
@@ -947,11 +954,11 @@ const LIVE_STATUS_JS = `(function(){
   const player = document.querySelector('[data-a-target="video-player"]') ||
     document.querySelector('.video-player') || document.querySelector('.persistent-player');
   const playerText = player ? (player.innerText || player.textContent || '').slice(0, 2500) : '';
-  const adMarkers = document.querySelector(
+  const adMarkers = Array.from(document.querySelectorAll(
     '[data-a-target="video-ad-label"], [data-a-target="video-ad-countdown"], ' +
     '[data-a-target="video-ad-overlay"], [data-a-target="video-ad-annotation"], ' +
     '.video-ad-overlay, .player-ad-overlay'
-  );
+  )).some(visible);
   const adText = /(\\bwerbung\\b|\\banzeige\\b|advertisement|commercial break|\\bad\\s+\\d+\\s+of\\s+\\d+)/i.test(playerText);
   const loadingInPlayer = /(wird geladen|\\bloading\\b|versuche erneut|retrying)/i.test(playerText);
   const networkError = /(netzwerkfehler|network error|wiedergabefehler|playback error)/i.test(playerText);
@@ -997,11 +1004,16 @@ const STREAM_PAGE_HEALTH_JS = `(function(){
   const isBrowserError = location.protocol === 'chrome-error:' || url === 'about:blank';
   const body = document.body;
   const bodyText = String(body ? (body.innerText || body.textContent || '') : '').replace(/\\s+/g, ' ').trim();
-  const elementCount = body ? body.querySelectorAll('*').length : 0;
+  const main = document.querySelector('main, [role="main"]');
+  const mainText = String(main ? (main.innerText || main.textContent || '') : '').replace(/\\s+/g, ' ').trim();
+  const isBrowserError = location.protocol === 'chrome-error:' || url === 'about:blank';
+  const mainHasContent = !!main && mainText.length >= 24;
   const hasTwitchContent = !!document.querySelector(
-    'main, [data-a-target="video-player"], [data-a-target="channel-root"], ' +
-    '[data-test-selector="channel-root"], [data-a-target="live-channel-stream-information"]'
-  ) || bodyText.length >= 12;
+    '[data-a-target="video-player"], .video-player, .persistent-player, ' +
+    '[data-a-target="channel-root"], [data-test-selector="channel-root"], ' +
+    '[data-a-target="live-channel-stream-information"], ' +
+    '[data-test-selector="offline-channel-video"], [data-a-target="offline-channel-main"]'
+  ) || mainHasContent;
   const player = document.querySelector('[data-a-target="video-player"]') ||
     document.querySelector('.video-player') || document.querySelector('.persistent-player');
   const video = player ? player.querySelector('video') : document.querySelector('video');
@@ -1014,14 +1026,14 @@ const STREAM_PAGE_HEALTH_JS = `(function(){
   const mediaError = !!(video && (video.error || Number(video.networkState) === 3));
   const playerError = hasLiveHeader && (playerNetworkError || mediaError);
   const blank = document.readyState === 'complete' &&
-    (isTwitch || isBrowserError) && !hasTwitchContent && elementCount <= 6;
+    (isBrowserError || (isTwitch && !hasTwitchContent));
   return {
     ready:document.readyState === 'complete',
     blank,
     playerError,
     playerErrorReason:playerError ? 'Twitch-LIVE-Seite meldet einen HTML5-Video-/Netzwerkfehler' : '',
     bodyTextLength:bodyText.length,
-    elementCount,
+    mainTextLength:mainText.length,
     href:url.slice(0, 300)
   };
 })()`;
@@ -1219,7 +1231,7 @@ async function processInspectionQueue() {
   }
 }
 
-function handleStreamPageProblem(s, kind, detail) {
+function handleStreamPageProblem(s, kind, detail, immediate = false) {
   if (!s || !hasStreamWindow(s)) return;
   const now = Date.now();
   if (s.pageProblemKind !== kind) {
@@ -1246,7 +1258,9 @@ function handleStreamPageProblem(s, kind, detail) {
 
   // Erst bei zwei getrennten Prüfungen und mindestens 25 Sekunden Abstand
   // neu laden. Maximal drei automatische Wiederherstellungen in 30 Minuten.
-  if (s.pageProblemChecks < 2 || now - (s.pageProblemSinceAt || now) < 25000 || s.pageRecoveryBusy) return;
+  if ((!immediate && (s.pageProblemChecks < 2 || now - (s.pageProblemSinceAt || now) < 25000)) || s.pageRecoveryBusy) return;
+  const wc = s.win && s.win.webContents;
+  if (!wc || wc.isDestroyed() || wc.isLoading()) return;
   s.pageRecoveryTimes = (s.pageRecoveryTimes || []).filter(t => now - t < 30 * 60 * 1000);
   const lastRecovery = Number(s.pageRecoveryTimes[s.pageRecoveryTimes.length - 1]) || 0;
   if (s.pageRecoveryTimes.length >= 3 || (lastRecovery && now - lastRecovery < 2 * 60 * 1000)) {
@@ -1262,8 +1276,12 @@ function handleStreamPageProblem(s, kind, detail) {
   log(nameFromUrl(s.url) + ': leere/gestörte Twitch-Seite erkannt. Automatischer Neuladeversuch ' +
     s.pageRecoveryTimes.length + '/3.');
   try {
-    const wc = s.win && s.win.webContents;
-    if (wc && !wc.isDestroyed() && !wc.isLoading()) wc.reload();
+    const currentUrl = typeof wc.getURL === 'function' ? wc.getURL() : '';
+    if (/^(chrome-error:|about:blank$)/i.test(currentUrl)) {
+      void wc.loadURL(s.url).catch(error => log(nameFromUrl(s.url) + ': Twitch-URL konnte nach einer Browser-Fehlerseite nicht wieder geöffnet werden: ' + error.message));
+    } else {
+      wc.reload();
+    }
   } catch (error) {
     log(nameFromUrl(s.url) + ': Neuladen der Twitch-Seite fehlgeschlagen: ' + error.message);
   } finally {
@@ -2307,6 +2325,11 @@ function createStreamWindow(s, show = false, minimizeOnReady = true) {
     }
   });
   win.webContents.setAudioMuted(true);
+  win.webContents.on('render-process-gone', (_event, details) => {
+    if (quitting || !streams.has(s.id) || s.win !== win) return;
+    const reason = String(details && details.reason || 'unbekannter Renderer-Fehler');
+    handleStreamPageProblem(s, 'renderer-gone', 'Streamfenster-Renderer abgestürzt (' + reason + ')', true);
+  });
   win.webContents.on('did-start-loading', () => {
     if (s.win === win) {
       s.pageHealthPending = true;
@@ -2882,7 +2905,7 @@ function setAutoReload(enabled) {
 
 // ---------- Oberfläche (HTML) ----------
 const HTML = `<!DOCTYPE html>
-<html lang="de"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Twitch Claimer 1.9.2</title>
+<html lang="de"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Twitch Claimer 1.9.3</title>
 <style>
   :root {
     color-scheme: dark;
@@ -4050,7 +4073,7 @@ app.whenReady().then(() => {
     height: 940,
     minWidth: 960,
     minHeight: 700,
-    title: 'Twitch Claimer 1.9.2 · Nebula Dashboard',
+    title: 'Twitch Claimer 1.9.3 · Nebula Dashboard',
     show: false,
     webPreferences: { nodeIntegration: true, contextIsolation: false }
   });
@@ -4094,7 +4117,21 @@ app.whenReady().then(() => {
   app.quit();
 });
 
-app.on('before-quit', () => {
+app.on('before-quit', (event) => {
+  // Noch laufende asynchrone Schreibvorgänge zuerst beenden lassen. Sonst
+  // könnten sie nach dem synchronen Shutdown-Flush eine ältere Datei umbenennen.
+  if (saveWriteBusy && !quitSaveWaitActive) {
+    event.preventDefault();
+    quitSaveWaitActive = true;
+    quitting = true;
+    void (async () => {
+      while (saveWriteBusy) await sleep(25);
+      flushDataSaveSync();
+      quitSaveWaitActive = false;
+      app.quit();
+    })();
+    return;
+  }
   quitting = true;
   if (giveawayAlertTimer) { clearTimeout(giveawayAlertTimer); giveawayAlertTimer = null; }
   if (performanceTimer) { clearInterval(performanceTimer); performanceTimer = null; }
