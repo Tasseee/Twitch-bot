@@ -74,6 +74,13 @@ let mainWin;
 let giveawayAlertTimer = null;
 let performanceTimer = null;
 let quitting = false;
+let saveDebounceTimer = null;
+let saveWriteBusy = false;
+let saveRevision = 0;
+let savedRevision = 0;
+let stateDebounceTimer = null;
+let statsCache = null;
+let statsCacheAt = 0;
 const CHAT_CAPTURE_JS = "(function(){\n  const selector = '[data-a-target=\"chat-line-message\"]';\n  if (!document.body) return [];\n  let state = window.__tcGiveawayChatState;\n  if (!state) {\n    const queue = [];\n    const lastSignature = new WeakMap();\n    const readRow = row => {\n      if (!row) return null;\n      const user = row.querySelector('[data-a-target=\"chat-message-username\"]');\n      const body = row.querySelector('[data-a-target=\"chat-line-message-body\"]');\n      const username = String(user ? (user.innerText || user.textContent) : '').trim().replace(/^@/, '');\n      const message = String(body ? (body.innerText || body.textContent) : '').replace(/\\s+/g, ' ').trim();\n      return username && message ? { username, message } : null;\n    };\n    const remember = (row, emit) => {\n      if (!row || !row.matches || !row.matches(selector)) return;\n      const item = readRow(row);\n      if (!item) return;\n      const signature = item.username.toLowerCase() + '\\n' + item.message;\n      if (lastSignature.get(row) === signature) return;\n      lastSignature.set(row, signature);\n      if (emit) {\n        queue.push(item);\n        if (queue.length > 500) queue.splice(0, queue.length - 500);\n      }\n    };\n    const collect = (node, emit) => {\n      if (!node || node.nodeType !== 1) return;\n      if (node.matches && node.matches(selector)) remember(node, emit);\n      const parentRow = node.closest && node.closest(selector);\n      if (parentRow) remember(parentRow, emit);\n      if (node.querySelectorAll) node.querySelectorAll(selector).forEach(row => remember(row, emit));\n    };\n    document.querySelectorAll(selector).forEach(row => remember(row, false));\n    const observer = new MutationObserver(records => {\n      for (const record of records) {\n        const target = record.target && (record.target.nodeType === 1 ? record.target : record.target.parentElement);\n        const row = target && target.closest ? target.closest(selector) : null;\n        if (row) remember(row, true);\n        for (const node of record.addedNodes || []) collect(node, true);\n      }\n    });\n    observer.observe(document.body, { childList:true, subtree:true, characterData:true });\n    state = { queue, observer, lastSignature };\n    window.__tcGiveawayChatState = state;\n  }\n  return state.queue.splice(0, 200);\n})()";
 const GIVEAWAY_SEND_JS = "(async function(message, expectedUsername){\n  const readText = el => el ? String(el.isContentEditable ? (el.innerText || el.textContent || '') : (el.value || '')).replace(/\\u00a0/g, ' ').trim() : '';\n  const norm = value => String(value || '').replace(/\\s+/g, ' ').trim();\n  const visible = el => {\n    if (!el || !el.isConnected) return false;\n    const rect = el.getBoundingClientRect();\n    const style = window.getComputedStyle(el);\n    return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';\n  };\n  const hasEcho = () => [...document.querySelectorAll('[data-a-target=\"chat-line-message\"]')].slice(-100).some(row => {\n    const user = row.querySelector('[data-a-target=\"chat-message-username\"]');\n    const body = row.querySelector('[data-a-target=\"chat-line-message-body\"]');\n    const name = norm(user ? (user.innerText || user.textContent) : '').replace(/^@/, '').toLowerCase();\n    const text = norm(body ? (body.innerText || body.textContent) : '');\n    return name === String(expectedUsername || '').toLowerCase() && text === String(message || '');\n  });\n  const selectors = [\n    '[data-a-target=\"chat-input\"][contenteditable=\"true\"]',\n    '[data-a-target=\"chat-input\"] [contenteditable=\"true\"]',\n    'textarea[data-a-target=\"chat-input\"]',\n    'input[data-a-target=\"chat-input\"]',\n    '[role=\"textbox\"][contenteditable=\"true\"]'\n  ];\n  let input = null;\n  // Twitch rendert den Chat-Editor teils deutlich nach dem Seiten-Load.\n  // Deshalb begrenzt auf bis zu 7 Sekunden warten statt sofort abzubrechen.\n  for (let attempt = 0; attempt < 14 && !input; attempt++) {\n    for (const selector of selectors) {\n      input = [...document.querySelectorAll(selector)].find(el =>\n        visible(el) && (el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') &&\n        !el.disabled && el.getAttribute('aria-disabled') !== 'true'\n      );\n      if (input) break;\n    }\n    if (!input && attempt < 13) await new Promise(resolve => setTimeout(resolve, 500));\n  }\n  if (!input) return { ok:false, attempted:false, needsEnter:false, reason:'Twitch-Chat-Eingabefeld nicht gefunden oder nicht aktiv. Bitte Login und Chat prüfen.' };\n  try {\n    input.focus();\n    if (input.isContentEditable) {\n      const selection = window.getSelection();\n      const range = document.createRange();\n      range.selectNodeContents(input);\n      selection.removeAllRanges();\n      selection.addRange(range);\n      document.execCommand('delete', false, null);\n      document.execCommand('insertText', false, message);\n    } else {\n      const proto = input.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;\n      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;\n      if (setter) setter.call(input, message); else input.value = message;\n    }\n    input.dispatchEvent(new InputEvent('input', { bubbles:true, composed:true, inputType:'insertText', data:message }));\n    input.dispatchEvent(new Event('change', { bubbles:true }));\n    await new Promise(resolve => setTimeout(resolve, 350));\n    if (readText(input) !== message) {\n      return { ok:false, attempted:false, needsEnter:false, reason:'Twitch hat den Text nicht korrekt im Chat-Eingabefeld übernommen.' };\n    }\n    const form = input.closest('form');\n    const send = document.querySelector('[data-a-target=\"chat-send-button\"]') ||\n      (form && form.querySelector('button[type=\"submit\"],button:not([type])'));\n    if (!send || send.disabled || send.getAttribute('aria-disabled') === 'true') {\n      return { ok:false, attempted:false, needsEnter:true, reason:'Senden-Button fehlt oder ist deaktiviert; Enter-Fallback wird versucht.' };\n    }\n    send.click();\n    for (let attempt = 0; attempt < 8; attempt++) {\n      await new Promise(resolve => setTimeout(resolve, 350));\n      if (hasEcho()) return { ok:true, confirmed:true, attempted:true, method:'button-echo' };\n      if (readText(input) === '') return { ok:true, confirmed:false, attempted:true, method:'button' };\n    }\n    if (readText(input) === message) {\n      return { ok:false, confirmed:false, attempted:true, needsEnter:true, reason:'Button-Klick hat den Text nicht abgeschickt; Enter-Fallback wird versucht.' };\n    }\n    return { ok:true, confirmed:false, attempted:true, method:'button-pending' };\n  } catch (error) {\n    return { ok:false, attempted:false, needsEnter:true, reason:String(error && error.message || error) };\n  }\n})(__MESSAGE__, __USERNAME__)";
 const GIVEAWAY_VERIFY_JS = "(function(message, expectedUsername){\n  const selectors = [\n    '[data-a-target=\"chat-input\"][contenteditable=\"true\"]',\n    '[data-a-target=\"chat-input\"] [contenteditable=\"true\"]',\n    'textarea[data-a-target=\"chat-input\"]',\n    'input[data-a-target=\"chat-input\"]',\n    '[role=\"textbox\"][contenteditable=\"true\"]'\n  ];\n  let input = null;\n  for (const selector of selectors) {\n    input = [...document.querySelectorAll(selector)].find(el =>\n      el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'INPUT'\n    );\n    if (input) break;\n  }\n  const value = input ? String(input.isContentEditable ? (input.innerText || input.textContent || '') : (input.value || '')).replace(/\\u00a0/g, ' ').trim() : '';\n  const rows = [...document.querySelectorAll('[data-a-target=\"chat-line-message\"]')].slice(-100);\n  const echo = rows.some(row => {\n    const user = row.querySelector('[data-a-target=\"chat-message-username\"]');\n    const body = row.querySelector('[data-a-target=\"chat-line-message-body\"]');\n    const name = String(user ? (user.innerText || user.textContent) : '').trim().replace(/^@/, '').toLowerCase();\n    const text = String(body ? (body.innerText || body.textContent) : '').replace(/\\s+/g, ' ').trim();\n    return name === String(expectedUsername || '').toLowerCase() && text === String(message || '');\n  });\n  return { inputFound:!!input, inputEmpty:!!input && !value, echo };\n})(__MESSAGE__, __USERNAME__)";
@@ -253,26 +260,70 @@ function loadData() {
   }
 }
 
+function prepareDataForSave() {
+  data.accounts = ACCOUNTS.map(a => ({ ...a }));
+  data.selectedAccountId = selectedAccountId;
+  data.streams = [...streams.values()].map(s => ({ url: s.url, paused: !!s.paused, accountId: s.accountId }));
+}
 function saveData() {
   if (!DATA_FILE || DATA_LOAD_ERROR) return false;
+  prepareDataForSave();
+  saveRevision++;
+  if (saveDebounceTimer) clearTimeout(saveDebounceTimer);
+  saveDebounceTimer = setTimeout(() => {
+    saveDebounceTimer = null;
+    void flushDataSave();
+  }, 450);
+  return true;
+}
+async function flushDataSave() {
+  if (!DATA_FILE || DATA_LOAD_ERROR || saveWriteBusy || savedRevision >= saveRevision) return false;
+  saveWriteBusy = true;
+  const revision = saveRevision;
   try {
-    // Stream-Einträge bleiben gespeichert, auch wenn ein Offline-Fenster geschlossen wurde.
-    data.accounts = ACCOUNTS.map(a => ({ ...a }));
-    data.selectedAccountId = selectedAccountId;
-    data.streams = [...streams.values()].map(s => ({ url: s.url, paused: !!s.paused, accountId: s.accountId }));
-    fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
+    prepareDataForSave();
+    const serialized = JSON.stringify(data, null, 2);
     const tempFile = DATA_FILE + '.tmp';
-    fs.writeFileSync(tempFile, JSON.stringify(data, null, 2), 'utf8');
-    fs.renameSync(tempFile, DATA_FILE);
+    await fs.promises.mkdir(path.dirname(DATA_FILE), { recursive: true });
+    await fs.promises.writeFile(tempFile, serialized, 'utf8');
+    await fs.promises.rename(tempFile, DATA_FILE);
+    savedRevision = revision;
     return true;
   } catch (e) {
     console.error('Speichern fehlgeschlagen:', e.message);
+    return false;
+  } finally {
+    saveWriteBusy = false;
+    if (savedRevision < saveRevision && !quitting) {
+      if (saveDebounceTimer) clearTimeout(saveDebounceTimer);
+      saveDebounceTimer = setTimeout(() => {
+        saveDebounceTimer = null;
+        void flushDataSave();
+      }, 250);
+    }
+  }
+}
+function flushDataSaveSync() {
+  if (!DATA_FILE || DATA_LOAD_ERROR) return false;
+  try {
+    if (saveDebounceTimer) { clearTimeout(saveDebounceTimer); saveDebounceTimer = null; }
+    prepareDataForSave();
+    const tempFile = DATA_FILE + '.tmp';
+    fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
+    fs.writeFileSync(tempFile, JSON.stringify(data, null, 2), 'utf8');
+    fs.renameSync(tempFile, DATA_FILE);
+    savedRevision = saveRevision;
+    return true;
+  } catch (e) {
+    console.error('Letztes Speichern fehlgeschlagen:', e.message);
     return false;
   }
 }
 
 // ---------- Statistik ----------
 function stats() {
+  const nowMs = Date.now();
+  if (statsCache && nowMs - statsCacheAt < 2500) return statsCache;
   const now = new Date();
   const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const daysSinceMonday = (now.getDay() + 6) % 7;
@@ -322,6 +373,8 @@ function stats() {
   add(data.history, 'bonus');
   add(data.watchHistory, 'watch');
   add(data.streakHistory, 'streak');
+  statsCache = r;
+  statsCacheAt = nowMs;
   return r;
 }
 
@@ -590,6 +643,14 @@ function sendPerformanceMetrics() {
 }
 
 function sendState() {
+  if (!mainWin || mainWin.isDestroyed()) return;
+  if (stateDebounceTimer) return;
+  stateDebounceTimer = setTimeout(() => {
+    stateDebounceTimer = null;
+    sendStateNow();
+  }, 120);
+}
+function sendStateNow() {
   if (!mainWin || mainWin.isDestroyed()) return;
   const perChannel = {};
   const ensureChannel = (key) => perChannel[key] || (perChannel[key] = {
@@ -3727,7 +3788,9 @@ app.on('before-quit', () => {
   stopKeepAwake();
   stopAutoReloadTimer();
   if (offlineRetryTimer) { clearInterval(offlineRetryTimer); offlineRetryTimer = null; }
-  saveData();
+  if (stateDebounceTimer) { clearTimeout(stateDebounceTimer); stateDebounceTimer = null; }
+  if (saveDebounceTimer) { clearTimeout(saveDebounceTimer); saveDebounceTimer = null; }
+  flushDataSaveSync();
   for (const s of streams.values()) {
     if (hasStreamWindow(s)) {
       const win = s.win;
