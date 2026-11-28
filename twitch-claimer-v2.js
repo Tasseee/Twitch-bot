@@ -270,7 +270,7 @@ function prepareDataForSave() {
   data.streams = [...streams.values()].map(s => ({ url: s.url, paused: !!s.paused, accountId: s.accountId }));
 }
 function saveData() {
-  if (!DATA_FILE || DATA_LOAD_ERROR) return false;
+  if (!DATA_FILE || DATA_LOAD_ERROR || quitting) return false;
   prepareDataForSave();
   saveRevision++;
   if (saveDebounceTimer) clearTimeout(saveDebounceTimer);
@@ -473,14 +473,23 @@ async function restoreDataFromFile() {
       detail:'Die aktuellen Claimer-Daten werden vorher automatisch gesichert. Die App startet danach neu.'
     });
     if(confirm.response!==1)return;
+    // Laufende Schreibvorgänge zuerst beenden. Danach sperrt quitting neue
+    // saveData-Aufträge, damit kein alter Snapshot das Backup ersetzt.
+    while(saveWriteBusy) await sleep(25);
+    quitting = true;
+    if (!flushDataSaveSync()) {
+      quitting = false;
+      throw new Error('Die aktuellen Claimer-Daten konnten nicht sicher gespeichert werden. Die Wiederherstellung wurde abgebrochen.');
+    }
     const before=DATA_FILE+'.before-restore-'+Date.now()+'.bak';
     await fs.promises.copyFile(DATA_FILE,before);
-    const temp=DATA_FILE+'.restore.tmp';
+    const temp=DATA_FILE+'.restore.tmp-'+process.pid;
     await fs.promises.writeFile(temp,JSON.stringify(parsed,null,2),'utf8');
     await fs.promises.rename(temp,DATA_FILE);
     app.relaunch();
     app.exit(0);
   } catch(error) {
+    quitting = false;
     dialog.showErrorBox('Wiederherstellung fehlgeschlagen',String(error.message||error));
   }
 }
@@ -1000,6 +1009,12 @@ const LIVE_STATUS_JS = `(function(){
 const STREAM_PAGE_HEALTH_JS = `(function(){
   const url = String(location.href || '');
   const host = String(location.hostname || '').toLowerCase();
+  const visible = el => {
+    if (!el) return false;
+    const rect = el.getBoundingClientRect();
+    const style = window.getComputedStyle(el);
+    return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
+  };
   const isTwitch = /(^|\\.)twitch\\.tv$/.test(host);
   const isBrowserError = location.protocol === 'chrome-error:' || url === 'about:blank';
   const body = document.body;
@@ -1021,9 +1036,16 @@ const STREAM_PAGE_HEALTH_JS = `(function(){
   const uptime = document.querySelector('.live-time');
   const hasLiveHeader = !!(title && viewers && uptime && String(uptime.innerText || uptime.textContent || '').trim());
   const playerText = String(player ? (player.innerText || player.textContent || '') : '').slice(0, 2500);
+  const adMarkers = Array.from(document.querySelectorAll(
+    '[data-a-target="video-ad-label"], [data-a-target="video-ad-countdown"], ' +
+    '[data-a-target="video-ad-overlay"], [data-a-target="video-ad-annotation"], ' +
+    '.video-ad-overlay, .player-ad-overlay'
+  )).some(visible);
+  const adText = /(\\bwerbung\\b|\\banzeige\\b|advertisement|commercial break|\\bad\\s+\\d+\\s+of\\s+\\d+)/i.test(playerText);
+  const isAd = adMarkers || adText;
   const playerNetworkError = /(netzwerkfehler|network error|wiedergabefehler|playback error)/i.test(playerText);
   const mediaError = !!(video && (video.error || Number(video.networkState) === 3));
-  const playerError = hasLiveHeader && (playerNetworkError || mediaError);
+  const playerError = !isAd && hasLiveHeader && (playerNetworkError || mediaError);
   const blank = document.readyState === 'complete' &&
     (isBrowserError || (isTwitch && !hasTwitchContent));
   return {
