@@ -34,6 +34,8 @@ GIVEAWAY MONITOR (1.7.0)
   usernames post that exact phrase within 45 seconds (default: 5).
 - When detected, the app attempts to post that phrase once in each configured
   account's chat for that channel. It does not repeatedly retry a failed send.
+- The option "Bring the stream window forward and show a notice when a giveaway is detected" is available in the dashboard and enabled by default. When the threshold is reached, the stream window whose chat detected the giveaway is restored/shown and a dashboard popup lists the channel, participation word and chatter count. This option is saved with the other Giveaway Monitor settings.
+
 - The overview distinguishes a send attempt from an echo confirmed by the
   configured account name appearing in chat.
 - A win alert requires a visible chat message containing the exact configured
