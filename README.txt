@@ -97,10 +97,12 @@ DATA AND COMPATIBILITY
   confirm it, the log says so and no 50-point claim is added.
 
 REAL TWITCH POINTS VERIFICATION
-- When a stream opens, the app waits at least 30 seconds for Twitch's page to
-  finish loading/hydrating, then establishes the starting balance only after
-  four matching readings. The existing balance is a baseline and is never
-  counted as newly earned points.
+- On the first-ever baseline for an account/channel, the app waits at least
+  30 seconds for Twitch's page to finish loading/hydrating, then requires four
+  matching readings. Positive changes during the first 10 minutes after this
+  initial baseline are absorbed into the starting balance, not counted as new.
+- The last confirmed balance and its baseline timestamp are stored in the
+  existing local watchState data per account/channel and reused after restarts.
 - The confirmed baseline is kept across later LIVE sessions; it is not reset
   whenever the channel goes LIVE again.
 - Before clicking a bonus chest, the app confirms that the chest is visible and
@@ -111,11 +113,11 @@ REAL TWITCH POINTS VERIFICATION
   50 or more.
 - After each five minutes of locally observed LIVE time, the app checks the real
   Twitch balance and requires repeated readings to confirm any change.
-- A single balance increase above 300 points is never credited automatically,
-  regardless of how long the local watch timer has been running. It is treated
-  as a corrected starting balance instead. This deliberately favors avoiding
-  false gains over recording a very large delayed balance update.
-- On startup, old balance-jump records above 300 points from previous versions
+- A single balance increase of 300 points or more is never credited
+  automatically, regardless of how long the local watch timer has been running.
+  It is treated as a corrected starting balance instead. This deliberately
+  favors avoiding false gains over recording a very large delayed balance update.
+- On startup, old balance-jump records of 300 points or more from previous versions
   are marked unverified and excluded from totals/rankings. The history entries
   remain in the data file for transparency; unrelated history is not deleted.
 - Smaller confirmed increases are logged as observed balance changes. Redemptions
@@ -197,10 +199,12 @@ GIVEAWAY CHAT / AUTOMATIC PARTICIPATION
   logged-in accounts is still required.
 
 CHANNEL POINTS / BONUS CHESTS
-- The last confirmed point balance is stored in the existing watchState data,
-  keyed separately by account and channel, and reused after a program restart.
+- The last confirmed point balance and the time when its first baseline was
+  captured are stored in the existing watchState data, keyed per account and
+  channel, and reused after a program restart.
 - For a first-ever baseline, the app waits at least 30 seconds after page load
-  and requires four matching readings before accepting the baseline.
+  and requires four matching readings. Positive changes during the first 10
+  minutes after that first baseline are absorbed into the baseline, not counted.
 - Single jumps of 300 points or more are never automatically credited. They
   update the comparison baseline but are excluded as earnings. The same
   inclusive threshold is used to invalidate suspicious legacy history records.
@@ -208,11 +212,12 @@ CHANNEL POINTS / BONUS CHESTS
   an increase of at least 50. Unclear or unusually large changes are not booked.
 - The balance is read from Twitch's visible channel-points UI, not from an
   official Helix balance endpoint. Twitch's page structure can change.
-- IMPORTANT LIMIT: The 300-point filter deliberately favors avoiding false
-  gains. A delayed initial balance jump smaller than 300 points cannot always
-  be distinguished from a genuine gain by visible-page scraping alone. The
-  first-ever baseline therefore still needs a real Twitch UI test, and no
-  automatic DOM-only method can guarantee perfect classification.
+- IMPORTANT LIMIT: The initial 10-minute settling phase plus the persistent
+  baseline reduce false gains, but a first-ever delayed balance load that
+  appears more than 10 minutes later and increases by less than 300 points
+  cannot always be distinguished from a genuine gain by visible-page scraping
+  alone. The first baseline still needs a real Twitch UI test; DOM-only scraping
+  cannot guarantee perfect classification.
 
 DATA SAFETY
 - If the local JSON file is unreadable or malformed, startup stops with an error
