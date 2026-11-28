@@ -1297,89 +1297,77 @@ async function verifyBonusPointsIncrease(s, pointsBefore) {
     return false;
   }
 
-  let lastReadablePoints = null;
   let stableCandidate = null;
   let stableCount = 0;
+  let lastReadablePoints = null;
   const attempts = 7;
   for (let attempt = 1; attempt <= attempts; attempt++) {
     await sleep(1200);
     if (!hasStreamWindow(s)) return false;
     const pointsAfter = await readChannelPointsValue(s);
-    if (Number.isInteger(pointsAfter)) {
-      lastReadablePoints = pointsAfter;
-      if (pointsAfter === stableCandidate) stableCount++;
-      else {
-        stableCandidate = pointsAfter;
-        stableCount = 1;
-      }
-      const delta = pointsAfter - pointsBefore;
-      if (delta >= MAX_AUTO_BALANCE_DELTA && stableCount >= 2) {
-        s.lastObservedChannelPoints = pointsAfter;
-        s.lastObservedChannelPointsAt = Date.now();
-        s.pointsBaselineReady = true;
-        persistChannelPointsBaseline(s, pointsAfter);
-        saveData();
-        log(channel + ': ungewöhnlicher Sprung von +' + delta.toLocaleString('de-DE') +
-          ' nach dem Truhen-Klick. Neuer Ausgangsstand gespeichert; keine Punkte als Gewinn gezählt.');
-        sendState();
-        return false;
-      }
-      if (delta >= POINTS && stableCount >= 2) {
-        data.history.push({
-          t:Date.now(),
-          accountId:s.accountId,
-          ch:channel.toLowerCase(),
-          p:POINTS,
-          verified:true,
-          pointsBefore,
-          pointsAfter,
-          observedDelta:delta
-        });
-        if (data.history.length > 50000) data.history.splice(0, 5000);
-        if (delta > POINTS) {
-          const extra = delta - POINTS;
-          data.watchHistory.push({
-            t:Date.now(), accountId:s.accountId, ch:channel.toLowerCase(),
-            p:extra, minutes:0, verified:true, source:'additional-observed-balance-change',
-            pointsBefore:pointsBefore + POINTS, pointsAfter
-          });
-          if (data.watchHistory.length > 50000) data.watchHistory.splice(0, 5000);
-        }
-        s.lastObservedChannelPoints = pointsAfter;
-        s.lastObservedChannelPointsAt = Date.now();
-        s.pointsBaselineReady = true;
-        persistChannelPointsBaseline(s, pointsAfter);
-        saveData();
-        log('+' + POINTS + ' Punkte bei ' + channel + ' stabil bestätigt: ' +
-          pointsBefore.toLocaleString('de-DE') + ' → ' + pointsAfter.toLocaleString('de-DE') +
-          ' (+' + delta.toLocaleString('de-DE') + ').');
-        sendState();
-        return true;
-      }
+    if (!Number.isInteger(pointsAfter)) continue;
+    lastReadablePoints = pointsAfter;
+    if (pointsAfter === stableCandidate) stableCount++;
+    else {
+      stableCandidate = pointsAfter;
+      stableCount = 1;
+    }
+
+    const delta = pointsAfter - pointsBefore;
+    if (delta >= MAX_AUTO_BALANCE_DELTA && stableCount >= 2) {
+      s.lastObservedChannelPoints = pointsAfter;
+      s.lastObservedChannelPointsAt = Date.now();
+      s.pointsBaselineReady = true;
+      persistChannelPointsBaseline(s, pointsAfter);
+      saveData();
+      log(channel + ': ungewöhnlicher Sprung von +' + delta.toLocaleString('de-DE') +
+        ' nach dem Truhen-Klick. Neuer Ausgangsstand gespeichert; keine Punkte als Gewinn gezählt.');
+      sendState();
+      return false;
+    }
+
+    // Eine Truhe gibt genau 50 Punkte. Größere kombinierte Änderungen sind nicht
+    // zuverlässig der Truhe zuzuordnen (z. B. wenn Twitch parallel den alten
+    // Kontostand nachlädt). Deshalb niemals den Überschuss als Watch-Punkte buchen.
+    if (delta === POINTS && stableCount >= 2) {
+      data.history.push({
+        t:Date.now(),
+        accountId:s.accountId,
+        ch:channel.toLowerCase(),
+        p:POINTS,
+        verified:true,
+        pointsBefore,
+        pointsAfter,
+        observedDelta:delta
+      });
+      if (data.history.length > 50000) data.history.splice(0, 5000);
+      s.lastObservedChannelPoints = pointsAfter;
+      s.lastObservedChannelPointsAt = Date.now();
+      s.pointsBaselineReady = true;
+      persistChannelPointsBaseline(s, pointsAfter);
+      saveData();
+      log('+' + POINTS + ' Punkte bei ' + channel + ' exakt und stabil bestätigt: ' +
+        pointsBefore.toLocaleString('de-DE') + ' → ' + pointsAfter.toLocaleString('de-DE') + '.');
+      sendState();
+      return true;
     }
   }
 
   if (Number.isInteger(lastReadablePoints) && stableCount >= 2) {
     const delta = stableCandidate - pointsBefore;
-    if (delta > 0 && delta < POINTS) {
-      data.watchHistory.push({
-        t:Date.now(), accountId:s.accountId, ch:channel.toLowerCase(),
-        p:delta, minutes:0, verified:true, source:'observed-balance-change-after-click',
-        pointsBefore, pointsAfter:stableCandidate
-      });
-      if (data.watchHistory.length > 50000) data.watchHistory.splice(0, 5000);
+    if (delta !== 0) {
       s.lastObservedChannelPoints = stableCandidate;
       s.lastObservedChannelPointsAt = Date.now();
       s.pointsBaselineReady = true;
       persistChannelPointsBaseline(s, stableCandidate);
       saveData();
-      log('Twitch-Kontostand bei ' + channel + ' ist stabil um ' + delta +
-        ' gestiegen; das ist keine bestätigte +50-Truhe.');
+      log(channel + ': stabiler Kontostand-Sprung von ' +
+        (delta > 0 ? '+' : '') + delta.toLocaleString('de-DE') +
+        ' nach dem Truhen-Klick. Da die Änderung nicht exakt +50 war, wurden keine Punkte gebucht.');
       sendState();
+    } else {
+      log(channel + ': Truhe wurde geklickt, aber es wurde keine Kontostand-Erhöhung bestätigt. Keine Punkte gebucht.');
     }
-    log(channel + ': Truhe wurde geklickt, aber Twitch hat innerhalb von ' +
-      Math.round(attempts * 1.2) + ' Sekunden keine stabile Erhöhung um mindestens ' + POINTS +
-      ' Punkte bestätigt. Nicht als 50 Punkte gezählt.');
   } else {
     log(channel + ': Truhe wurde geklickt, aber der neue Punktestand war nicht stabil lesbar. Nicht als 50 Punkte gezählt.');
   }
