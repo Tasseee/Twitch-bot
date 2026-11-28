@@ -1891,6 +1891,11 @@ async function connectTwitchApiAccount(accountId) {
       catch {
         response.writeHead(400); response.end('Bad request'); return;
       }
+      if (request.method !== 'GET') {
+        response.writeHead(405, {'Content-Type':'text/plain; charset=utf-8'});
+        response.end('Method not allowed');
+        return;
+      }
       if (callbackUrl.pathname !== '/twitch-oauth-callback') {
         response.writeHead(404); response.end('Not found'); return;
       }
@@ -1926,7 +1931,7 @@ async function connectTwitchApiAccount(accountId) {
     };
     const timeout = setTimeout(() => finish(new Error('Twitch-Login ist nach fünf Minuten abgelaufen.')), 5 * 60 * 1000);
     server.once('error', error => finish(new Error('Lokaler Twitch-Callback konnte nicht gestartet werden (Port ' + TWITCH_API_OAUTH_PORT + '): ' + error.message)));
-    server.listen(TWITCH_API_OAUTH_PORT, '127.0.0.1', () => {
+    server.listen(TWITCH_API_OAUTH_PORT, 'localhost', () => {
       shell.openExternal(authorize.toString()).catch(error => finish(new Error('Twitch-Login konnte nicht im Browser geöffnet werden: ' + error.message)));
     });
   });
@@ -2065,6 +2070,7 @@ async function startEventSubSocket(accountId, reconnectUrl = null, inheritedSubs
     eventSubReconnectTimers.delete(accountId);
   }
   const auth = reconnectUrl ? null : await getValidTwitchApiAuth(accountId);
+  if (!data.twitchApiAuth || !data.twitchApiAuth[accountId]) return false;
   const previousClient = eventSubClients.get(accountId) || null;
   const socket = new WebSocketCtor(reconnectUrl || 'wss://eventsub.wss.twitch.tv/ws');
   const client = {
