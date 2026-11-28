@@ -63,7 +63,8 @@ let nextId = 1;
 let mainWin;
 let quitting = false;
 const CHAT_CAPTURE_JS = "(function(){\n  const selector = '[data-a-target=\"chat-line-message\"]';\n  if (!document.body) return [];\n  let state = window.__tcGiveawayChatState;\n  if (!state) {\n    const queue = [];\n    const seen = new WeakSet();\n    const extractRows = node => {\n      if (!node || node.nodeType !== 1) return [];\n      const rows = [];\n      if (node.matches && node.matches(selector)) rows.push(node);\n      if (node.querySelectorAll) rows.push(...node.querySelectorAll(selector));\n      return rows;\n    };\n    const remember = (row, emit) => {\n      if (!row || seen.has(row)) return;\n      seen.add(row);\n      const user = row.querySelector('[data-a-target=\"chat-message-username\"]');\n      const body = row.querySelector('[data-a-target=\"chat-line-message-body\"]');\n      const username = String(user ? (user.innerText || user.textContent) : '').trim().replace(/^@/, '');\n      const message = String(body ? (body.innerText || body.textContent) : '').replace(/\\s+/g, ' ').trim();\n      if (emit && username && message) {\n        queue.push({ username, message });\n        if (queue.length > 500) queue.splice(0, queue.length - 500);\n      }\n    };\n    document.querySelectorAll(selector).forEach(row => remember(row, false));\n    const observer = new MutationObserver(records => {\n      for (const record of records) {\n        for (const node of record.addedNodes) {\n          for (const row of extractRows(node)) remember(row, true);\n        }\n      }\n    });\n    observer.observe(document.body, { childList:true, subtree:true });\n    state = { queue, observer };\n    window.__tcGiveawayChatState = state;\n  }\n  return state.queue.splice(0, 150);\n})()";
-const GIVEAWAY_SEND_JS = "(async function(message){\n  const input = document.querySelector('[data-a-target=\"chat-input\"]') ||\n    document.querySelector('[contenteditable=\"true\"][role=\"textbox\"]') ||\n    document.querySelector('[contenteditable=\"true\"]');\n  if (!input) return { ok:false, reason:'Twitch-Chat-Eingabefeld nicht gefunden. Ist dieser Account angemeldet?' };\n  try {\n    input.focus();\n    if (input.isContentEditable) {\n      document.execCommand('selectAll', false, null);\n      document.execCommand('insertText', false, message);\n    } else {\n      const proto = input.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;\n      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;\n      if (setter) setter.call(input, message); else input.value = message;\n    }\n    input.dispatchEvent(new InputEvent('input', { bubbles:true, inputType:'insertText', data:message }));\n    await new Promise(resolve => setTimeout(resolve, 180));\n    const send = document.querySelector('[data-a-target=\"chat-send-button\"]');\n    if (send) {\n      if (send.disabled || send.getAttribute('aria-disabled') === 'true') {\n        return { ok:false, reason:'Twitch-Chat-Senden ist gerade deaktiviert (z. B. Anmeldung, Slow Mode oder Chat-Beschränkung).' };\n      }\n      send.click();\n      return { ok:true, method:'button' };\n    }\n    input.dispatchEvent(new KeyboardEvent('keydown', { key:'Enter', code:'Enter', keyCode:13, which:13, bubbles:true }));\n    return { ok:true, method:'enter' };\n  } catch (error) {\n    return { ok:false, reason:String(error && error.message || error) };\n  }\n})(__MESSAGE__)";
+const GIVEAWAY_SEND_JS = "(async function(message, expectedUsername){\n  const readText = el => el ? String(el.isContentEditable ? (el.innerText || el.textContent || '') : (el.value || '')).replace(/\\\\u00a0/g, ' ').trim() : '';\n  const visible = el => {\n    if (!el || !el.isConnected) return false;\n    const rect = el.getBoundingClientRect();\n    const style = window.getComputedStyle(el);\n    return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';\n  };\n  const selectors = [\n    '[data-a-target=\"chat-input\"][contenteditable=\"true\"]',\n    '[data-a-target=\"chat-input\"] [contenteditable=\"true\"]',\n    'textarea[data-a-target=\"chat-input\"]',\n    'input[data-a-target=\"chat-input\"]',\n    '[role=\"textbox\"][contenteditable=\"true\"]',\n    '[data-a-target=\"chat-input\"]'\n  ];\n  let input = null;\n  for (const selector of selectors) {\n    input = [...document.querySelectorAll(selector)].find(el =>\n      visible(el) &&\n      (el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') &&\n      !el.disabled &&\n      el.getAttribute('aria-disabled') !== 'true'\n    );\n    if (input) break;\n  }\n  if (!input) return { ok:false, needsEnter:false, reason:'Twitch-Chat-Eingabefeld nicht gefunden oder nicht aktiv. Bitte prüfen, ob dieser Account angemeldet ist und der Chat geladen wurde.' };\n  try {\n    input.focus();\n    if (input.isContentEditable) {\n      const selection = window.getSelection();\n      const range = document.createRange();\n      range.selectNodeContents(input);\n      selection.removeAllRanges();\n      selection.addRange(range);\n      document.execCommand('delete', false, null);\n      document.execCommand('insertText', false, message);\n      if (readText(input) !== message) {\n        input.replaceChildren(document.createTextNode(message));\n      }\n    } else {\n      const proto = input.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;\n      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;\n      if (setter) setter.call(input, message); else input.value = message;\n    }\n    input.dispatchEvent(new InputEvent('input', { bubbles:true, composed:true, inputType:'insertText', data:message }));\n    input.dispatchEvent(new Event('change', { bubbles:true }));\n    await new Promise(resolve => setTimeout(resolve, 300));\n    if (readText(input) !== message) {\n      return { ok:false, needsEnter:false, reason:'Twitch hat den Text nicht im Chat-Eingabefeld übernommen.' };\n    }\n    const form = input.closest('form');\n    const send = document.querySelector('[data-a-target=\"chat-send-button\"]') ||\n      (form && form.querySelector('button[type=\"submit\"],button:not([type])'));\n    if (send) {\n      if (send.disabled || send.getAttribute('aria-disabled') === 'true') {\n        return { ok:false, needsEnter:false, reason:'Der Twitch-Senden-Button ist deaktiviert. Möglicherweise ist der Account nicht verbunden oder der Chat blockiert das Senden.' };\n      }\n      send.click();\n      await new Promise(resolve => setTimeout(resolve, 550));\n      if (readText(input) === '') return { ok:true, method:'button' };\n    }\n    return { ok:false, needsEnter:true, reason:'Der Button-Klick hat den Text nicht abgeschickt. Enter-Fallback wird versucht.' };\n  } catch (error) {\n    return { ok:false, needsEnter:true, reason:String(error && error.message || error) };\n  }\n})(__MESSAGE__, __USERNAME__)";
+const GIVEAWAY_VERIFY_JS = "(function(message, expectedUsername){\n  const selectors = [\n    '[data-a-target=\"chat-input\"][contenteditable=\"true\"]',\n    '[data-a-target=\"chat-input\"] [contenteditable=\"true\"]',\n    'textarea[data-a-target=\"chat-input\"]',\n    'input[data-a-target=\"chat-input\"]',\n    '[role=\"textbox\"][contenteditable=\"true\"]',\n    '[data-a-target=\"chat-input\"]'\n  ];\n  let input = null;\n  for (const selector of selectors) {\n    input = [...document.querySelectorAll(selector)].find(el =>\n      el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'INPUT'\n    );\n    if (input) break;\n  }\n  const value = input ? String(input.isContentEditable ? (input.innerText || input.textContent || '') : (input.value || '')).replace(/\\\\u00a0/g, ' ').trim() : '';\n  const rows = [...document.querySelectorAll('[data-a-target=\"chat-line-message\"]')].slice(-40);\n  const echo = rows.some(row => {\n    const user = row.querySelector('[data-a-target=\"chat-message-username\"]');\n    const body = row.querySelector('[data-a-target=\"chat-line-message-body\"]');\n    const name = String(user ? (user.innerText || user.textContent) : '').trim().replace(/^@/, '').toLowerCase();\n    const text = String(body ? (body.innerText || body.textContent) : '').replace(/\\\\s+/g, ' ').trim();\n    return name === String(expectedUsername || '').toLowerCase() && text === String(message || '');\n  });\n  return { inputEmpty:!value, echo };\n})(__MESSAGE__, __USERNAME__)";
 
 // ---------- Daten speichern / laden ----------
 // Hält Windows während der Laufzeit des Twitch Claimers vom Standby ab.
@@ -1222,12 +1223,66 @@ async function submitGiveawayEntry(round, account) {
       );
     }
     if (!target) throw new Error('Stream-Fenster konnte nicht vorbereitet werden.');
-    if (!hasStreamWindow(target)) await enqueueStreamOpen(target, { show:false, startMonitoring:true });
+    if (!hasStreamWindow(target)) {
+      await enqueueStreamOpen(target, { show:false, startMonitoring:true });
+    } else if (target.openQueueEntry && target.openQueueEntry.promise) {
+      // Das Fenster existiert bereits, aber die von addStreamForAccount gestartete Navigation
+      // kann noch laufen. Erst nach Abschluss der Navigation in den Chat schreiben.
+      await target.openQueueEntry.promise;
+    }
     if (!hasStreamWindow(target)) throw new Error('Twitch-Fenster ist nicht verfügbar.');
     const wc = target.win.webContents;
-    if (!wc || wc.isDestroyed() || wc.isLoading()) throw new Error('Twitch-Seite lädt noch.');
-    const result = await wc.executeJavaScript(GIVEAWAY_SEND_JS.replace('__MESSAGE__', JSON.stringify(round.keyword)));
-    if (!result || !result.ok) throw new Error(result && result.reason || 'Twitch hat die Nachricht nicht angenommen.');
+    if (!wc || wc.isDestroyed()) throw new Error('Twitch-Fenster ist nicht verfügbar.');
+    if (wc.isLoading()) {
+      await new Promise((resolve, reject) => {
+        let settled = false;
+        const timer = setTimeout(() => finish(new Error('Twitch-Seite hat innerhalb von 20 Sekunden nicht fertig geladen.')), 20000);
+        const cleanup = () => {
+          clearTimeout(timer);
+          wc.removeListener('did-finish-load', onLoad);
+          wc.removeListener('did-fail-load', onFail);
+        };
+        const finish = error => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          if (error) reject(error); else resolve();
+        };
+        const onLoad = () => finish();
+        const onFail = (_event, code, description) => {
+          if (code !== -3) finish(new Error('Twitch-Seite konnte nicht geladen werden: ' + description));
+        };
+        wc.once('did-finish-load', onLoad);
+        wc.once('did-fail-load', onFail);
+      });
+    }
+    // Twitch baut den Chat-Editor oft erst kurz nach dem Seiten-Load auf.
+    await sleep(900);
+    const messageLiteral = JSON.stringify(round.keyword);
+    const usernameLiteral = JSON.stringify(participant.twitchUsername || getGiveawayAccountUsername(accountId));
+    let result = await wc.executeJavaScript(
+      GIVEAWAY_SEND_JS.replace('__MESSAGE__', messageLiteral).replace('__USERNAME__', usernameLiteral)
+    );
+    if (!result || !result.ok) {
+      if (!result || !result.needsEnter) throw new Error(result && result.reason || 'Twitch hat die Nachricht nicht angenommen.');
+      // Electron sendInputEvent erzeugt einen echten Tastatureingabe-Ereignisweg.
+      wc.sendInputEvent({ type:'keyDown', keyCode:'ENTER' });
+      wc.sendInputEvent({ type:'char', keyCode:'\\r' });
+      wc.sendInputEvent({ type:'keyUp', keyCode:'ENTER' });
+      let verified = false;
+      for (let attempt = 0; attempt < 8; attempt++) {
+        await sleep(350);
+        const check = await wc.executeJavaScript(
+          GIVEAWAY_VERIFY_JS.replace('__MESSAGE__', messageLiteral).replace('__USERNAME__', usernameLiteral)
+        );
+        if (check && (check.inputEmpty || check.echo)) {
+          verified = true;
+          result = { ok:true, method:'enter' };
+          break;
+        }
+      }
+      if (!verified) throw new Error(result && result.reason ? result.reason + ' Chat-Echo/geleertes Feld wurde nicht bestätigt.' : 'Twitch hat die Nachricht nicht abgeschickt.');
+    }
     participant.status = 'sent';
     participant.sentAt = Date.now();
     participant.detail = 'Chat-Nachricht abgesendet; Echo wird geprüft';
@@ -2466,6 +2521,13 @@ const HTML = `<!DOCTYPE html>
     $('winDetails').textContent = 'Kanal: ' + win.channel + ' · Twitch-Account: ' + win.twitchUsername + ' (' + win.accountName + '). Der passende Stream wurde mit diesem Account geöffnet.';
     $('winMessage').value = win.draftText || ('Ing :' + (win.minecraftIgn || 'GameLuchs') + ' pay mir');
     $('winOverlay').hidden = false;
+    // Das Textfeld direkt fokussieren, damit die Nachricht sofort bearbeitet werden kann.
+    setTimeout(() => {
+      if (!$('winOverlay').hidden) {
+        $('winMessage').focus();
+        $('winMessage').setSelectionRange($('winMessage').value.length, $('winMessage').value.length);
+      }
+    }, 0);
   }
   ipcRenderer.on('giveaway-win', (_e, win) => {
     winQueue.push(win || {});
