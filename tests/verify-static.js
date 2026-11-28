@@ -73,85 +73,45 @@ for (const name of [
   });
 }
 
-check('Official chat API uses the minimum user scopes', () => {
-  assert.match(source, /TWITCH_CHAT_REQUIRED_SCOPES\s*=\s*\['user:read:chat',\s*'user:write:chat'\]/);
+check('Giveaway chat capture reads messages from the Twitch browser DOM', () => {
+  assert.match(source, /const CHAT_CAPTURE_JS =/);
+  assert.match(source, /async function pollGiveawayChat\(stream\)/);
+  assert.match(source, /executeJavaScript\(CHAT_CAPTURE_JS\)/);
 });
 
-check('OAuth uses PKCE and a fixed loopback callback', () => {
-  assert.match(source, /code_challenge_method/);
-  assert.match(source, /http:\/\/localhost:41783\/twitch-oauth-callback/);
-  assert.match(source, /crypto\.createHash\('sha256'\)/);
-});
-
-check('Tokens are encrypted with Electron safeStorage', () => {
-  assert.match(source, /safeStorage\.encryptString/);
-  assert.match(source, /safeStorage\.decryptString/);
-  assert.match(source, /safeStorage\.isEncryptionAvailable/);
-});
-
-check('Chat send and EventSub endpoints are present', () => {
-  assert.match(source, /\/chat\/messages/);
-  assert.match(source, /type:'channel\.chat\.message'/);
-  assert.match(source, /wss:\/\/eventsub\.wss\.twitch\.tv\/ws/);
-});
-
-check('EventSub reconnect, keepalive and per-channel fallback are guarded', () => {
-  assert.match(source, /armEventSubKeepalive/);
-  assert.match(source, /welcomeTimer/);
-  assert.match(source, /previousClient\.socket\.close\(\)/);
-  assert.match(source, /client\.subscriptionErrors/);
-  assert.match(source, /Für diesen Kanal bleibt der Twitch-Fenster-Fallback aktiv/);
-});
-
-check('Transient API failures do not rotate refresh tokens', () => {
-  assert.ok(source.includes('Twitch API \\(401\\)'), 'Missing explicit 401-only refresh guard');
-});
-
-check('The renderer receives public connection state, not token records', () => {
-  const sendStateStart = source.indexOf('function sendStateNow()');
-  const sendStateEnd = source.indexOf('// ---------- Bonus-Truhe ----------', sendStateStart);
-  assert.ok(sendStateStart >= 0 && sendStateEnd > sendStateStart, 'Could not isolate sendStateNow');
-  const stateCode = source.slice(sendStateStart, sendStateEnd);
-  assert.match(stateCode, /twitchApi:twitchApiPublicStatus\(\)/);
-  assert.doesNotMatch(stateCode, /twitchApiAuth/);
-  assert.doesNotMatch(stateCode, /accessTokenEncrypted|refreshTokenEncrypted/);
-});
-
-check('The API path keeps a browser window for chat-echo fallback', () => {
+check('Giveaway sending uses the Twitch browser chat editor', () => {
   const start = source.indexOf('async function submitGiveawayEntry');
   const end = source.indexOf('function enqueueGiveawaySubmission', start);
   assert.ok(start >= 0 && end > start, 'Could not isolate Giveaway submission');
-  assert.match(source.slice(start, end), /ensureGiveawayStreamWindow\(round\.channel,\s*accountId\)/);
+  const submission = source.slice(start, end);
+  assert.match(submission, /executeJavaScript\(\s*GIVEAWAY_SEND_JS/);
+  assert.match(submission, /sendInputEvent\(\{ type:'keyDown', keyCode:'ENTER' \}\)/);
+  assert.doesNotMatch(submission, /twitchApi|sendTwitchChatMessageApi|helix/i);
 });
 
-check('EventSub only runs while Giveaway monitoring is enabled', () => {
-  assert.match(source, /async function startEventSubSocket[\s\S]{0,180}if \(!data\.settings\.giveaway \|\| !data\.settings\.giveaway\.enabled\) return false/);
+check('A participation is confirmed only by the exact account chat echo', () => {
+  assert.match(source, /name === String\(expectedUsername \|\| ''\)\.toLowerCase\(\) && text === String\(message \|\| ''\)/);
+  assert.match(source, /GIVEAWAY_VERIFY_JS\.replace\('__MESSAGE__'/);
+  assert.match(source, /participant\.echoConfirmed = !!participant\.echoConfirmed \|\| !!result\.confirmed/);
 });
 
-check('OAuth loopback listener uses the same localhost host as its redirect', () => {
-  assert.match(source, /server\.listen\(TWITCH_API_OAUTH_PORT,\s*'localhost'/);
-  assert.match(source, /request\.method !== 'GET'/);
+check('DOM chat polling stays active for Giveaway-enabled stream windows', () => {
+  const start = source.indexOf('function startGiveawayChatMonitor');
+  const end = source.indexOf('function setGiveawaySettings', start);
+  assert.ok(start >= 0 && end > start, 'Could not isolate Giveaway monitor');
+  const monitor = source.slice(start, end);
+  assert.match(monitor, /setInterval\(\(\) => pollGiveawayChat\(stream\)/);
+  assert.doesNotMatch(monitor, /EventSub|eventSub|twitchApi/i);
 });
 
-check('Disconnect closes the active and any replacing EventSub socket', () => {
-  const start = source.indexOf('function stopEventSubSocket');
-  const end = source.indexOf('function disconnectTwitchApiAccount', start);
-  assert.ok(start >= 0 && end > start, 'Could not isolate EventSub shutdown');
-  const shutdown = source.slice(start, end);
-  assert.match(shutdown, /client\.previousClient\.socket\.close\(\)/);
-  assert.match(shutdown, /client\.socket\.close\(\)/);
+check('No Twitch OAuth, EventSub or Helix chat integration remains', () => {
+  assert.doesNotMatch(source, /https:\/\/id\.twitch\.tv\/oauth2|https:\/\/api\.twitch\.tv\/helix|eventsub\.wss\.twitch\.tv|safeStorage|code_challenge|TWITCH_API_REDIRECT_URI|sendTwitchChatMessageApi/i);
+  assert.doesNotMatch(source, /twitchApiConnect|twitchApiDisconnect|Offizielle Twitch Chat API/i);
 });
 
-check('EventSub filters the payload subscription and deduplicates message IDs', () => {
-  assert.match(source, /const subscription = payload\.subscription \|\| \{\}/);
-  assert.match(source, /subscription\.type !== 'channel\.chat\.message'/);
-  assert.match(source, /client\.messageIds\.has\(messageId\)/);
-});
-
-check('Pending OAuth callback servers are cancelled when the app exits', () => {
-  assert.match(source, /twitchOAuthCancelHandlers/);
-  assert.match(source, /cancel = \(\) => finish/);
-  assert.match(source, /for \(const cancel of \[\.\.\.twitchOAuthCancelHandlers\.values\(\)\]\) cancel\(\)/);
+check('Legacy chat API credentials are not loaded into application state', () => {
+  assert.doesNotMatch(source, /data\.twitchApiAuth\s*=|data\.twitchApiAuth\[/);
+  assert.match(source, /delete data\.settings\.twitchApiClientId/);
 });
 
 console.log('PASS: ' + checks.length + ' static checks');
