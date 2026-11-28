@@ -2865,7 +2865,7 @@ function setAutoReload(enabled) {
 
 // ---------- Oberfläche (HTML) ----------
 const HTML = `<!DOCTYPE html>
-<html lang="de"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Twitch Claimer 1.9.0</title>
+<html lang="de"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Twitch Claimer 1.9.2</title>
 <style>
   :root {
     color-scheme: dark;
