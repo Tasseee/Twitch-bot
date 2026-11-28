@@ -7,17 +7,17 @@ const path = require('path');
 
 // ====== EINSTELLUNGEN ======
 const POINTS = 50;        // Punkte pro abgeholter Truhe (für die Statistik)
-const DEFAULT_CHECK_SECONDS = 5; // Standardintervall fuer Bonus-Pruefung
-const LIVE_STATUS_INTERVAL_MS = 30 * 1000; // Live-Status alle 30 Sekunden in einer globalen Warteschlange prüfen
+const DEFAULT_CHECK_SECONDS = 15; // Energiesparender Standard: Bonus-Truhe alle 15 Sekunden prüfen
+const LIVE_STATUS_INTERVAL_MS = 60 * 1000; // Live-Status alle 60 Sekunden prüfen; fünf Offline-Bestätigungen bleiben erhalten
 const LIVE_STATUS_INITIAL_DELAY_MS = 8000; // Twitch-Oberfläche nach dem Laden rendern lassen
 const OFFLINE_CONFIRMATIONS_REQUIRED = 5; // Fünf aufeinanderfolgende Offline-Signale erforderlich
 const OFFLINE_CONFIRMATION_MIN_SPAN_MS = 2 * 60 * 1000; // Signale müssen mindestens 2 Minuten umfassen
 const OFFLINE_RECHECK_INTERVAL_MS = 5 * 60 * 1000; // Offline-Kanäle alle 5 Minuten erneut prüfen
 const OFFLINE_PROBE_WAIT_MS = 10000; // Zeit für Twitch, den Player-Status zu rendern
 const STREAM_OPEN_GAP_MS = 2200; // Abstand zwischen zwei neu geöffneten Twitch-Fenstern
-const INSPECTION_GAP_MS = 1200; // Abstand zwischen DOM-Prüfungen verschiedener Streams
-const PAGE_ASSIST_INTERVAL_MS = 10000; // Hilfspruefungen seltener ausfuehren, um Last zu reduzieren
-const WATCH_TIME_TICK_MS = 10 * 1000; // lokale Live-Watchzeit in 10-Sekunden-Schritten erfassen
+const INSPECTION_GAP_MS = 1800; // Prüfungen verschiedener Twitch-Fenster stärker verteilen
+const PAGE_ASSIST_INTERVAL_MS = 30000; // Cookie-/Player-Hilfsprüfung nur alle 30 Sekunden
+const WATCH_TIME_TICK_MS = 30 * 1000; // lokale Live-Watchzeit mit weniger Timer-Aufrufen erfassen
 const WATCH_TIME_BLOCK_MS = 5 * 60 * 1000; // normale Kanalpunkte alle 5 Minuten
 const WATCH_STREAK_MIN_SESSION_MS = 10 * 60 * 1000; // Mindest-Watchzeit je beobachtetem Stream
 const WATCH_STREAK_MIN_GAP_MS = 30 * 60 * 1000; // Mindestabstand zwischen beobachteten Streams
@@ -41,7 +41,7 @@ const DEFAULT_GIVEAWAY_SETTINGS = {
   minecraftIgn:'GameLuchs',
   messageTemplate:'Ing :{ign} pay mir'
 };
-const GIVEAWAY_CHAT_POLL_MS = 2500;
+const GIVEAWAY_CHAT_POLL_MS = 5000; // Chat-MutationObserver sammelt Nachrichten; Abfrage alle 5 Sekunden genügt
 const GIVEAWAY_ROUND_TTL_MS = 15 * 60 * 1000;
 const giveawayChatterWindows = new Map();
 let DATA_FILE = null;
@@ -180,7 +180,7 @@ function loadData() {
       // Standardmaessig werden neue Kanaele fuer beide Accounts angelegt.
       openStreamsInBothAccounts: savedSettings.openStreamsInBothAccounts !== false,
       reloadIntervalMinutes: [15, 20, 30, 60].includes(reloadInterval) ? reloadInterval : 20,
-      bonusCheckSeconds: [5, 10, 15].includes(bonusInterval) ? bonusInterval : DEFAULT_CHECK_SECONDS,
+      bonusCheckSeconds: [10, 15, 30].includes(bonusInterval) ? bonusInterval : DEFAULT_CHECK_SECONDS,
       keepAwake: savedSettings.keepAwake !== false
     };
     const savedGiveaway = savedSettings.giveaway && typeof savedSettings.giveaway === 'object' ? savedSettings.giveaway : {};
@@ -905,18 +905,20 @@ async function readChannelPointsValue(s) {
     s.channelPointsCheckedAt = Date.now();
     if (result && result.ok && Number.isInteger(result.points) && result.points >= 0) {
       const previous = s.channelPoints;
+      const previousStatus = s.channelPointsStatus;
       points = result.points;
       s.channelPoints = points;
       s.channelPointsStatus = 'ok';
-      if (previous !== points) sendState();
-      else sendState();
-    } else {
+      if (previous !== points || previousStatus !== 'ok') sendState();
+    } else if (s.channelPointsStatus !== 'unavailable') {
       s.channelPointsStatus = 'unavailable';
       sendState();
     }
   } catch {
-    s.channelPointsStatus = 'unavailable';
-    sendState();
+    if (s.channelPointsStatus !== 'unavailable') {
+      s.channelPointsStatus = 'unavailable';
+      sendState();
+    }
   } finally {
     s.pointsBusy = false;
     if (s.pendingWatchPointsCheck && !s.busy && !s.watchPointsBusy) {
@@ -1666,7 +1668,7 @@ function createStreamWindow(s, show = false, minimizeOnReady = true) {
   const win = new BrowserWindow({
     width: 1100, height: 650, show: false,
     title: 'Twitch (' + accountName(s.accountId) + '): ' + name,
-    webPreferences: { partition: getAccountPartition(s.accountId), backgroundThrottling: false }
+    webPreferences: { partition: getAccountPartition(s.accountId), backgroundThrottling: true }
   });
   s.win = win;
   win.setMenuBarVisibility(false);
@@ -1872,7 +1874,7 @@ function setReloadInterval(minutes) {
 
 function setBonusCheckInterval(seconds) {
   const value = Number(seconds);
-  if (![5, 10, 15].includes(value)) return;
+  if (![10, 15, 30].includes(value)) return;
   data.settings.bonusCheckSeconds = value;
   for (const stream of streams.values()) {
     if (!stream.paused && hasStreamWindow(stream)) startTimer(stream);
@@ -2646,7 +2648,7 @@ const HTML = `<!DOCTYPE html>
         <div class="settings-line"><label><input id="autoReload" type="checkbox"> Automatisches Neuladen aktivieren</label></div>
         <div class="settings-line"><label for="reloadInterval">Reload-Abstand</label><select class="control-select" id="reloadInterval"><option value="15">15 Minuten</option><option value="20">20 Minuten</option><option value="30">30 Minuten</option><option value="60">60 Minuten</option></select></div>
         <small>Nur bestätigte OFFLINE-Seiten werden neu geladen. LIVE-Streams und unklare Status werden übersprungen.</small>
-        <div class="settings-line"><label for="bonusInterval">Bonus-Truhe prüfen alle</label><select class="control-select" id="bonusInterval"><option value="5">5 Sekunden</option><option value="10">10 Sekunden</option><option value="15">15 Sekunden</option></select></div>
+        <div class="settings-line"><label for="bonusInterval">Bonus-Truhe prüfen alle</label><select class="control-select" id="bonusInterval"><option value="10">10 Sekunden</option><option value="15">15 Sekunden (sparsam)</option><option value="30">30 Sekunden (maximal sparsam)</option></select></div>
       </div>
       <div class="settings-block">
         <strong>Windows</strong>
@@ -2966,7 +2968,7 @@ const HTML = `<!DOCTYPE html>
     $('autoReload').checked = !!settings.autoReload;
     $('openBothAccounts').checked = settings.openStreamsInBothAccounts !== false;
     $('reloadInterval').value = String(settings.reloadIntervalMinutes || 20);
-    $('bonusInterval').value = String(settings.bonusCheckSeconds || 5);
+    $('bonusInterval').value = String(settings.bonusCheckSeconds || 15);
     $('keepAwake').checked = settings.keepAwake !== false;
     $('modeHint').textContent = settings.openStreamsInBothAccounts !== false
       ? 'Doppelbetrieb ist aktiv: Jeder neue Kanal wird in zwei getrennten Twitch-Sessions geöffnet.'
