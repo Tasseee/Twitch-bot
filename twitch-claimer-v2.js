@@ -2215,18 +2215,29 @@ async function syncEventSubSubscriptions() {
     }
   }
 }
-function disconnectTwitchApiAccount(accountId) {
-  if (!ACCOUNTS.some(account => account.id === accountId)) return;
-  delete data.twitchApiAuth[accountId];
+function stopEventSubSocket(accountId) {
   const client = eventSubClients.get(accountId);
-  if (client) {
-    eventSubClients.delete(accountId);
-    try { client.socket.close(); } catch {}
-  }
+  eventSubClients.delete(accountId);
   if (eventSubReconnectTimers.has(accountId)) {
     clearTimeout(eventSubReconnectTimers.get(accountId));
     eventSubReconnectTimers.delete(accountId);
   }
+  if (!client) return;
+  client.ready = false;
+  if (client.keepaliveTimer) clearTimeout(client.keepaliveTimer);
+  if (client.welcomeTimer) clearTimeout(client.welcomeTimer);
+  if (client.previousClient) {
+    if (client.previousClient.keepaliveTimer) clearTimeout(client.previousClient.keepaliveTimer);
+    if (client.previousClient.welcomeTimer) clearTimeout(client.previousClient.welcomeTimer);
+    try { client.previousClient.socket.close(); } catch {}
+    client.previousClient = null;
+  }
+  try { client.socket.close(); } catch {}
+}
+function disconnectTwitchApiAccount(accountId) {
+  if (!ACCOUNTS.some(account => account.id === accountId)) return;
+  delete data.twitchApiAuth[accountId];
+  stopEventSubSocket(accountId);
   saveData();
   log('Offizielle Twitch Chat API für ' + accountName(accountId) + ' getrennt.');
   for (const stream of streams.values()) {
@@ -2740,6 +2751,9 @@ function setGiveawaySettings(input) {
   if (data.settings.giveaway.enabled) {
     if (!eventSubSyncTimer) eventSubSyncTimer = setInterval(() => { void syncEventSubSubscriptions(); }, 30000);
     void syncEventSubSubscriptions();
+  } else {
+    if (eventSubSyncTimer) { clearInterval(eventSubSyncTimer); eventSubSyncTimer = null; }
+    for (const account of ACCOUNTS) stopEventSubSocket(account.id);
   }
   const persisted = saveData();
   log(data.settings.giveaway.enabled
@@ -4652,14 +4666,9 @@ app.on('before-quit', () => {
   if (giveawayAlertTimer) { clearTimeout(giveawayAlertTimer); giveawayAlertTimer = null; }
   if (performanceTimer) { clearInterval(performanceTimer); performanceTimer = null; }
   if (eventSubSyncTimer) { clearInterval(eventSubSyncTimer); eventSubSyncTimer = null; }
+  for (const account of ACCOUNTS) stopEventSubSocket(account.id);
   for (const timer of eventSubReconnectTimers.values()) clearTimeout(timer);
   eventSubReconnectTimers.clear();
-  for (const client of eventSubClients.values()) {
-    if (client.keepaliveTimer) clearTimeout(client.keepaliveTimer);
-    if (client.welcomeTimer) clearTimeout(client.welcomeTimer);
-    try { client.socket.close(); } catch {}
-  }
-  eventSubClients.clear();
   if (overlayWin && !overlayWin.isDestroyed()) { try { overlayWin.close(); } catch {} overlayWin = null; }
   // Standby-Schutz sofort freigeben: Windows verwendet danach wieder die
   // normalen Energieeinstellungen des Nutzers.
