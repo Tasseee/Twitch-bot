@@ -330,6 +330,10 @@ function showDesktopNotification(title, body, key) {
   const noticeKey = String(key || title || 'notice');
   if (now - (desktopNotificationTimes.get(noticeKey) || 0) < 15000) return false;
   desktopNotificationTimes.set(noticeKey, now);
+  if (desktopNotificationTimes.size > 500) {
+    const oldestKey = desktopNotificationTimes.keys().next().value;
+    if (oldestKey !== undefined) desktopNotificationTimes.delete(oldestKey);
+  }
   try {
     const notification = new Notification({
       title:String(title || 'Twitch Claimer'),
@@ -1564,14 +1568,15 @@ async function submitGiveawayEntry(round, account) {
         result = { ok:true, confirmed:false, method:'button-pending' };
       } else {
         if (!result || !result.needsEnter) throw new Error(result && result.reason || 'Twitch hat die Nachricht nicht angenommen.');
-        // Ein echter Electron-Tastendruck ist der Fallback, wenn der Button fehlt/deaktiviert ist
-        // oder der erste Klick den Text im Editor gelassen hat. Das Streamfenster bei Bedarf
-        // sichtbar, aber ohne erzwungenen Fokuswechsel anzeigen.
+        // Enter ist der Fallback, wenn der Button nicht funktioniert. Dafür muss
+        // das Twitch-Chatfenster tatsächlich Tastatureingaben empfangen können.
         try {
           if (target.win.isMinimized()) target.win.restore();
-          target.win.showInactive();
+          target.win.show();
+          target.win.focus();
           if (typeof wc.focus === 'function') wc.focus();
         } catch { /* Fenster kann während des Sendeversuchs geschlossen werden */ }
+        await sleep(120);
         wc.sendInputEvent({ type:'keyDown', keyCode:'ENTER' });
         wc.sendInputEvent({ type:'keyUp', keyCode:'ENTER' });
         let inputCleared = false;
@@ -1642,7 +1647,9 @@ function enqueueGiveawaySubmission(round, account) {
     if (!started) giveawaySendQueuePending = Math.max(0, giveawaySendQueuePending - 1);
     log('Giveaway-Sendequeue: ' + String(error && error.message || error));
   });
-  return task;
+  // Nur die bereits abgefangene Queue-Promise zurückgeben, damit kein
+  // unbehandeltes Promise-Rejection aus dem automatischen Giveaway-Flow entsteht.
+  return giveawaySendQueue;
 }
 
 async function beginGiveawayParticipation(round) {
@@ -1672,13 +1679,12 @@ async function beginGiveawayParticipation(round) {
 }
 async function notifyGiveawayDetected(stream, round) {
   const cfg = data.settings.giveaway || DEFAULT_GIVEAWAY_SETTINGS;
-  if (!round || !stream) return;
+  if (!round || !stream || cfg.openStreamOnDetection === false) return;
   showDesktopNotification(
     '🎁 Giveaway erkannt',
     round.channel + ' · Teilnahme-Wort: ' + round.keyword + ' · ' + round.chatterCount + ' Chatter',
     'giveaway:' + round.id
   );
-  if (cfg.openStreamOnDetection === false) return;
 
   // Show the exact account session whose chat observed the threshold being reached.
   try {
