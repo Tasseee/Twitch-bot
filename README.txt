@@ -1,4 +1,4 @@
-TWITCH CLAIMER 1.9.0 - SMART AUTOMATION + TWITCH CHAT API
+TWITCH CLAIMER 1.9.1 - SMART AUTOMATION + BROWSER CHAT
 ==================================================
 
 WHAT CHANGED IN 1.7.0
@@ -291,108 +291,53 @@ VERSION 1.8.1 – PERFORMANCE, DIAGNOSTICS & BACKUP
   active/LIVE stream counts and pending giveaway sends.
 - Settings include manual JSON backup and restore. Restore validates the JSON,
   automatically backs up the current data file, and restarts the app. Backups
-  include local history/settings and OS-encrypted Twitch API tokens. Tokens can
-  normally only be decrypted under the same OS user profile; Twitch cookies
-  and browser login sessions are not exported.
-- The current 1.9.0 work is on branch giveaway-dashboard-1-7-0 and is proposed
+  include local history and settings. Twitch cookies and browser login sessions
+  are not exported.
+- The current 1.9.1 work is on branch giveaway-dashboard-1-7-0 and is proposed
   in PR #1; it has not been merged into main.
 
-VERSION 1.9.0 – OFFICIAL TWITCH CHAT API
------------------------------------------
+VERSION 1.9.1 – BROWSER-ONLY GIVEAWAY CHAT
+--------------------------------------------
 
-- Giveaway participation can now send messages through Twitch's official
-  Send Chat Message endpoint when the corresponding Account 1 / Account 2 API
-  login is connected.
-- Each account is authorized separately through Twitch OAuth using the
-  PKCE-enhanced Authorization Code flow. The app requests only
-  user:read:chat and user:write:chat.
-- Tokens are encrypted with Electron safeStorage before being saved in the
-  local data file. Tokens are never written into source code, logs, or the
-  GitHub repository. The Client ID is stored as a normal app setting; no
-  Client Secret is required for the PKCE public-client flow.
-- Twitch identity is checked after authorization. If a Giveaway Twitch name is
-  configured, it must match the connected API login before API sending is used.
-- EventSub channel.chat.message subscriptions read chat messages over Twitch's
-  WebSocket transport when the account connection and subscription succeed.
-  The existing Twitch-page DOM reader remains the per-channel fallback when
-  EventSub cannot connect or subscribe.
-- A successful API response means Twitch accepted the send request; it does
-  not prove that the message was ultimately displayed. The app still waits for
-  the account's exact chat echo before marking participation confirmed.
-- If an API-connected send fails, the app does not automatically retry through
-  the DOM sender, avoiding accidental duplicate messages. Disconnecting an
-  API account removes its locally stored encrypted tokens; it does not change
-  the separate Twitch browser session.
+- The optional official Twitch Chat API has been removed. There is no OAuth
+  login, EventSub connection, Developer App, Client ID, or API token setup.
+- Giveaway detection reads chat messages from the visible Twitch window of
+  each configured account.
+- Giveaway participation is sent through that account's Twitch chat input in
+  the browser window. The app uses the send button and a keyboard fallback.
+- The app checks for the exact message echo under the configured Twitch login
+  before marking a participation as confirmed.
+- Account 1 and Account 2 still use separate Twitch browser sessions. Both
+  accounts must be logged in through their own Twitch windows.
+- Twitch can change its page structure or chat controls. DOM-based reading and
+  sending therefore still require a live test with the logged-in accounts.
+- Settings and legacy encrypted connection records from an earlier build are
+  no longer loaded by this version; obsolete connection fields are omitted
+  from the next successful data save.
 
-SETUP FOR THE OFFICIAL CHAT API
--------------------------------
-1. Register a Twitch Developer application as a public/PKCE client.
-2. Add this exact OAuth Redirect URL to the app:
-   http://localhost:41783/twitch-oauth-callback
-3. Copy the app's Client ID into the Official Twitch Chat API section of the
-   Giveaway Monitor.
-4. Click "Mit Twitch verbinden" separately for Account 1 and Account 2, and
-   approve the requested chat permissions in Twitch.
-5. Make sure each API login matches the corresponding Giveaway Twitch name.
-6. Enable Giveaway monitoring. If a connected account's EventSub subscription
-   is unavailable for a channel, the app falls back to that stream window's
-   Twitch-page chat reader.
-
-IMPORTANT API NOTES
--------------------
-- Do not put OAuth access tokens, refresh tokens, or Client Secrets into chat,
-  screenshots, source files, or GitHub.
-- The redirect URI uses local port 41783. If another app already uses that
-  port, close it before connecting Twitch.
-- The API login is independent of the browser login. Both must be authorized
-  for the intended accounts.
-- Twitch controls its chat rate limits, moderation, eligibility and message
-  delivery. Use the feature only where the channel's rules allow participation.
-- Backups may contain encrypted Twitch API token blobs. Restore them under the
-  same OS user profile that encrypted them; otherwise disconnect and reconnect
-  each API account from the dashboard.
-- Twitch can change API/EventSub behavior. An offline build or static syntax
-  check does not replace a live login and chat test.
-
-EVENTSUB RELIABILITY
---------------------
-- The client enforces a welcome timeout and a keepalive watchdog. A silent or
-  stalled WebSocket is closed so the account can reconnect.
-- On Twitch's session_reconnect message, the app opens the supplied reconnect
-  URL and keeps the previous socket until the replacement socket welcomes.
-  It closes the old socket only after the new Welcome message arrives.
-- A failed EventSub subscription for one channel no longer blocks attempts for
-  later channels. That channel keeps using the Twitch-window DOM fallback.
-- API sending also prepares the matching account's Twitch window so the DOM
-  echo fallback is available even when that account had no stream row open.
-- EventSub stays disconnected while Giveaway monitoring is disabled. Turning
-  the monitor off, disconnecting an API account, or quitting the app closes the
-  active socket and any socket being replaced during a reconnect.
-- EventSub reads the subscription type from the correct payload field and
-  deduplicates recently delivered message IDs to avoid counting redeliveries.
-- A pending OAuth callback listener is cancelled when the app exits. Only one
-  browser OAuth login can run at a time because the app uses one fixed local
-  callback port.
-- Expiring access tokens are refreshed only after Twitch rejects validation
-  with HTTP 401. Network failures and server errors do not rotate refresh tokens.
+BROWSER CHAT NOTES
+------------------
+- Enter the exact Twitch login name for Account 1 and Account 2 in Giveaway
+  Monitor settings. Each name must match the browser session used by that
+  account.
+- Keep the matching Twitch stream window open while Giveaways are monitored.
+  The app can open a missing channel window when an entry needs to be sent.
+- A click or keyboard-send attempt is not automatically treated as confirmed.
+  The app waits for the account's exact chat echo and does not retry an
+  uncertain submission automatically, avoiding duplicate messages.
 
 STATIC SMOKE TESTS
 ------------------
 - Run `node tests/verify-static.js` from the extracted project folder.
 - This checks JavaScript syntax for the main Electron file, dashboard and
-  embedded Twitch page scripts, plus static safeguards around OAuth, token
-  encryption, EventSub recovery and renderer data exposure.
-- Static checks do not prove that Twitch OAuth, EventSub or real chat delivery
-  work on a live Windows system.
+  embedded Twitch page scripts, plus static assertions that Giveaway
+  reading/sending uses the Twitch browser DOM rather than an external chat API.
+- Static checks do not replace a live Twitch login and chat test.
 
-TEST STATUS FOR 1.9.0
+TEST STATUS FOR 1.9.1
 ---------------------
-- Main Electron source passed a JavaScript syntax check.
-- The dashboard script and all eight embedded Twitch-page scripts passed
-  separate JavaScript syntax checks.
-- No real Twitch OAuth authorization, EventSub WebSocket session, live chat
-  send, or Windows safeStorage round-trip was performed in this environment.
-- EventSub, OAuth permissions, token refresh, backup/restore and sending must
-  still be tested on Windows with the user's own Twitch developer Client ID
-  and authorized accounts.
+- The static test script is included in the repository. Run it locally with
+  Node.js to verify the current source files.
+- No real Windows/Electron/Twitch login session or live chat send was run in
+  this environment.
 - No actual Windows CPU/RAM benchmark was performed.
