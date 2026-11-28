@@ -61,6 +61,7 @@ const inspectionQueue = [];
 let inspectionQueueBusy = false;
 let nextId = 1;
 let mainWin;
+let giveawayAlertTimer = null;
 let quitting = false;
 const CHAT_CAPTURE_JS = "(function(){\n  const selector = '[data-a-target=\"chat-line-message\"]';\n  if (!document.body) return [];\n  let state = window.__tcGiveawayChatState;\n  if (!state) {\n    const queue = [];\n    const seen = new WeakSet();\n    const extractRows = node => {\n      if (!node || node.nodeType !== 1) return [];\n      const rows = [];\n      if (node.matches && node.matches(selector)) rows.push(node);\n      if (node.querySelectorAll) rows.push(...node.querySelectorAll(selector));\n      return rows;\n    };\n    const remember = (row, emit) => {\n      if (!row || seen.has(row)) return;\n      seen.add(row);\n      const user = row.querySelector('[data-a-target=\"chat-message-username\"]');\n      const body = row.querySelector('[data-a-target=\"chat-line-message-body\"]');\n      const username = String(user ? (user.innerText || user.textContent) : '').trim().replace(/^@/, '');\n      const message = String(body ? (body.innerText || body.textContent) : '').replace(/\\s+/g, ' ').trim();\n      if (emit && username && message) {\n        queue.push({ username, message });\n        if (queue.length > 500) queue.splice(0, queue.length - 500);\n      }\n    };\n    document.querySelectorAll(selector).forEach(row => remember(row, false));\n    const observer = new MutationObserver(records => {\n      for (const record of records) {\n        for (const node of record.addedNodes) {\n          for (const row of extractRows(node)) remember(row, true);\n        }\n      }\n    });\n    observer.observe(document.body, { childList:true, subtree:true });\n    state = { queue, observer };\n    window.__tcGiveawayChatState = state;\n  }\n  return state.queue.splice(0, 150);\n})()";
 const GIVEAWAY_SEND_JS = "(async function(message, expectedUsername){\n  const readText = el => el ? String(el.isContentEditable ? (el.innerText || el.textContent || '') : (el.value || '')).replace(/\\u00a0/g, ' ').trim() : '';\n  const visible = el => {\n    if (!el || !el.isConnected) return false;\n    const rect = el.getBoundingClientRect();\n    const style = window.getComputedStyle(el);\n    return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';\n  };\n  const selectors = [\n    '[data-a-target=\"chat-input\"][contenteditable=\"true\"]',\n    '[data-a-target=\"chat-input\"] [contenteditable=\"true\"]',\n    'textarea[data-a-target=\"chat-input\"]',\n    'input[data-a-target=\"chat-input\"]',\n    '[role=\"textbox\"][contenteditable=\"true\"]',\n    '[data-a-target=\"chat-input\"]'\n  ];\n  let input = null;\n  for (const selector of selectors) {\n    input = [...document.querySelectorAll(selector)].find(el =>\n      visible(el) &&\n      (el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') &&\n      !el.disabled &&\n      el.getAttribute('aria-disabled') !== 'true'\n    );\n    if (input) break;\n  }\n  if (!input) return { ok:false, needsEnter:false, reason:'Twitch-Chat-Eingabefeld nicht gefunden oder nicht aktiv. Bitte prüfen, ob dieser Account angemeldet ist und der Chat geladen wurde.' };\n  try {\n    input.focus();\n    if (input.isContentEditable) {\n      const selection = window.getSelection();\n      const range = document.createRange();\n      range.selectNodeContents(input);\n      selection.removeAllRanges();\n      selection.addRange(range);\n      document.execCommand('delete', false, null);\n      document.execCommand('insertText', false, message);\n      if (readText(input) !== message) input.replaceChildren(document.createTextNode(message));\n    } else {\n      const proto = input.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;\n      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;\n      if (setter) setter.call(input, message); else input.value = message;\n    }\n    input.dispatchEvent(new InputEvent('input', { bubbles:true, composed:true, inputType:'insertText', data:message }));\n    input.dispatchEvent(new Event('change', { bubbles:true }));\n    await new Promise(resolve => setTimeout(resolve, 300));\n    if (readText(input) !== message) {\n      return { ok:false, needsEnter:false, reason:'Twitch hat den Text nicht im Chat-Eingabefeld übernommen.' };\n    }\n    const form = input.closest('form');\n    const send = document.querySelector('[data-a-target=\"chat-send-button\"]') ||\n      (form && form.querySelector('button[type=\"submit\"],button:not([type])'));\n    if (send) {\n      if (send.disabled || send.getAttribute('aria-disabled') === 'true') {\n        return { ok:false, needsEnter:false, reason:'Der Twitch-Senden-Button ist deaktiviert. Möglicherweise ist der Account nicht verbunden oder der Chat blockiert das Senden.' };\n      }\n      send.click();\n      await new Promise(resolve => setTimeout(resolve, 700));\n      if (readText(input) === '') return { ok:true, method:'button' };\n      const recentRows = [...document.querySelectorAll('[data-a-target=\"chat-line-message\"]')].slice(-40);\n      const echo = recentRows.some(row => {\n        const user = row.querySelector('[data-a-target=\"chat-message-username\"]');\n        const body = row.querySelector('[data-a-target=\"chat-line-message-body\"]');\n        const name = String(user ? (user.innerText || user.textContent) : '').trim().replace(/^@/, '').toLowerCase();\n        const text = String(body ? (body.innerText || body.textContent) : '').replace(/\\s+/g, ' ').trim();\n        return name === String(expectedUsername || '').toLowerCase() && text === String(message || '');\n      });\n      if (echo) return { ok:true, method:'button-echo' };\n    }\n    return { ok:false, needsEnter:true, reason:'Der Button-Klick hat den Text nicht abgeschickt. Enter-Fallback wird versucht.' };\n  } catch (error) {\n    return { ok:false, needsEnter:true, reason:String(error && error.message || error) };\n  }\n})(__MESSAGE__, __USERNAME__)";
@@ -2251,6 +2252,94 @@ const HTML = `<!DOCTYPE html>
     .add-row input { flex-basis: 100%; }
   }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; } }
+
+  /* Animated takeover alerts for giveaways and winners */
+  .giveaway-alert-backdrop {
+    z-index:9999; overflow:hidden; padding:24px;
+    background:
+      radial-gradient(ellipse at 50% 45%,rgba(124,58,237,.27),transparent 48%),
+      radial-gradient(ellipse at 15% 15%,rgba(34,211,238,.13),transparent 36%),
+      rgba(2,4,14,.91);
+    backdrop-filter:blur(16px) saturate(1.35);
+    animation:alertBackdropIn .35s ease-out both;
+  }
+  .giveaway-alert-backdrop::before,.giveaway-alert-backdrop::after {
+    content:""; position:absolute; inset:-45%; pointer-events:none; opacity:.42;
+    background:conic-gradient(from 0deg,transparent 0 18%,rgba(139,92,246,.13) 25%,transparent 34% 55%,rgba(34,211,238,.10) 64%,transparent 74%);
+    animation:alertGalaxy 22s linear infinite;
+  }
+  .giveaway-alert-backdrop::after { opacity:.22; animation-direction:reverse; animation-duration:31s; transform:scale(.8); }
+  .alert-card {
+    position:relative; isolation:isolate; width:min(610px,100%); max-height:92vh; overflow:auto;
+    padding:30px 32px 24px; border-radius:27px; text-align:center;
+    border:1px solid rgba(167,139,250,.58);
+    background:
+      radial-gradient(ellipse at 50% -18%,rgba(139,92,246,.28),transparent 58%),
+      linear-gradient(145deg,rgba(20,25,48,.98),rgba(7,12,27,.99) 64%,rgba(12,21,39,.99));
+    box-shadow:0 30px 110px rgba(0,0,0,.68),0 0 0 1px rgba(139,92,246,.13),0 0 70px rgba(124,58,237,.28),inset 0 1px 0 rgba(255,255,255,.09);
+    animation:alertCardEntrance .72s cubic-bezier(.16,1,.3,1) both;
+  }
+  .alert-card::before {
+    content:""; position:absolute; z-index:-1; inset:-2px; border-radius:inherit; padding:1px;
+    background:linear-gradient(115deg,rgba(34,211,238,.85),transparent 28%,rgba(167,139,250,.85) 55%,transparent 78%,rgba(34,211,238,.75));
+    -webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);
+    -webkit-mask-composite:xor; mask-composite:exclude; opacity:.8; animation:alertBorderFlow 6s linear infinite;
+  }
+  .alert-orb { position:absolute; z-index:-1; width:190px; height:190px; border-radius:50%; filter:blur(38px); opacity:.25; pointer-events:none; animation:alertOrbFloat 8s ease-in-out infinite alternate; }
+  .alert-orb-one { top:40px; left:-90px; background:#8b5cf6; }
+  .alert-orb-two { right:-90px; bottom:20px; background:#06b6d4; animation-delay:-3s; }
+  .alert-confetti { position:absolute; top:12px; left:0; right:0; color:rgba(196,181,253,.55); font-size:17px; letter-spacing:9px; white-space:nowrap; pointer-events:none; animation:alertConfettiDrift 5s ease-in-out infinite; }
+  .alert-topline { display:flex; justify-content:center; align-items:center; gap:9px; color:#a5b4fc; font-size:10px; font-weight:950; letter-spacing:2.4px; }
+  .alert-live-dot,.alert-mini-pulse { width:8px; height:8px; display:inline-block; border-radius:50%; background:#4ade80; box-shadow:0 0 0 0 rgba(74,222,128,.7); animation:alertPulse 1.65s ease-out infinite; }
+  .alert-chip { padding:5px 9px; border:1px solid rgba(34,211,238,.35); border-radius:999px; background:rgba(34,211,238,.10); color:#67e8f9; font-size:9px; letter-spacing:1.2px; }
+  .alert-icon-wrap { width:92px; height:92px; margin:23px auto 15px; display:grid; place-items:center; border:1px solid rgba(167,139,250,.48); border-radius:28px; background:linear-gradient(145deg,rgba(139,92,246,.25),rgba(34,211,238,.10)); box-shadow:0 0 0 9px rgba(139,92,246,.045),0 0 40px rgba(139,92,246,.25),inset 0 1px 0 rgba(255,255,255,.14); animation:alertIconFloat 3s ease-in-out infinite; }
+  .alert-icon-wrap span { font-size:48px; filter:drop-shadow(0 8px 18px rgba(167,139,250,.42)); }
+  .alert-overline { margin:7px 0 5px; color:#8191b2; font-size:9px; font-weight:900; letter-spacing:3.1px; }
+  .alert-main-title { margin:0; color:#f8fafc; font-size:clamp(28px,6vw,43px); font-weight:1000; line-height:1.08; letter-spacing:-1.6px; text-shadow:0 0 28px rgba(167,139,250,.28); }
+  .alert-main-title span { display:block; background:linear-gradient(90deg,#67e8f9,#c4b5fd 42%,#f0abfc 75%,#67e8f9); background-size:220% auto; -webkit-background-clip:text; background-clip:text; color:transparent; animation:alertTextShimmer 4s linear infinite; }
+  .alert-keyword { width:fit-content; max-width:100%; margin:19px auto 16px; padding:9px 22px; overflow-wrap:anywhere; border:1px solid rgba(103,232,249,.4); border-radius:13px; background:linear-gradient(100deg,rgba(8,145,178,.15),rgba(124,58,237,.21)); color:#a5f3fc; font:900 20px/1.3 Consolas,monospace; letter-spacing:1px; box-shadow:0 0 30px rgba(34,211,238,.10),inset 0 1px 0 rgba(255,255,255,.07); animation:alertKeywordPop .55s .16s cubic-bezier(.16,1,.3,1) both; }
+  .alert-detail-panel { padding:13px 15px; border:1px solid rgba(148,163,184,.16); border-radius:15px; background:rgba(5,10,24,.62); color:#cbd5e1; font-size:12px; line-height:1.7; box-shadow:inset 0 1px 0 rgba(255,255,255,.035); }
+  .alert-bottom { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:19px; }
+  .alert-footnote { display:flex; align-items:center; gap:8px; color:#8998b6; font-size:10px; font-weight:750; }
+  .alert-mini-pulse { width:7px; height:7px; }
+  .alert-confirm-btn { min-height:42px; padding:10px 18px; border:1px solid rgba(103,232,249,.46); border-radius:12px; background:linear-gradient(110deg,#7c3aed,#2563eb 55%,#0891b2); color:white; font-size:11px; font-weight:950; letter-spacing:.3px; box-shadow:0 8px 26px rgba(79,70,229,.32),inset 0 1px 0 rgba(255,255,255,.18); transition:transform .18s ease,filter .18s ease,box-shadow .18s ease; }
+  .alert-confirm-btn:hover { transform:translateY(-2px) scale(1.025); filter:brightness(1.15); box-shadow:0 12px 32px rgba(79,70,229,.48); }
+  .alert-confirm-btn span { margin-left:8px; }
+  .alert-scanline { position:absolute; top:-20%; left:0; right:0; height:15%; pointer-events:none; background:linear-gradient(180deg,transparent,rgba(103,232,249,.055),transparent); animation:alertScan 5.5s ease-in-out infinite; }
+  .alert-card-win { border-color:rgba(250,204,21,.58); background:radial-gradient(ellipse at 50% -18%,rgba(234,179,8,.24),transparent 58%),linear-gradient(145deg,rgba(34,27,34,.99),rgba(17,15,27,.99) 64%,rgba(28,21,34,.99)); box-shadow:0 30px 110px rgba(0,0,0,.7),0 0 0 1px rgba(250,204,21,.13),0 0 75px rgba(234,179,8,.24),inset 0 1px 0 rgba(255,255,255,.09); }
+  .alert-card-win::before { background:linear-gradient(115deg,rgba(250,204,21,.9),transparent 28%,rgba(251,191,36,.85) 55%,transparent 78%,rgba(253,224,71,.8)); }
+  .alert-gold-dot { background:#facc15; box-shadow:0 0 0 0 rgba(250,204,21,.7); }
+  .alert-chip-gold { border-color:rgba(250,204,21,.35); background:rgba(250,204,21,.10); color:#fde68a; }
+  .alert-icon-gold { border-color:rgba(250,204,21,.5); background:linear-gradient(145deg,rgba(234,179,8,.25),rgba(249,115,22,.10)); box-shadow:0 0 0 9px rgba(250,204,21,.04),0 0 42px rgba(234,179,8,.23),inset 0 1px 0 rgba(255,255,255,.14); }
+  .alert-icon-gold span { filter:drop-shadow(0 8px 18px rgba(250,204,21,.42)); animation:alertTrophyBounce 2.4s ease-in-out infinite; }
+  .alert-title-gold span { background:linear-gradient(90deg,#fef08a,#fbbf24 45%,#fb923c 75%,#fef08a); background-size:220% auto; -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .alert-keyword-gold { border-color:rgba(250,204,21,.42); background:linear-gradient(100deg,rgba(217,119,6,.16),rgba(234,179,8,.12)); color:#fde68a; box-shadow:0 0 30px rgba(234,179,8,.11); }
+  .alert-message-label { display:block; margin:17px 0 7px; text-align:left; color:#f7d98b; }
+  #winMessage { position:relative; z-index:1; min-height:74px; }
+  .alert-secondary-btn { border-radius:11px; }
+  .alert-gold-btn { border-color:rgba(250,204,21,.5); background:linear-gradient(110deg,#a16207,#d97706 55%,#b45309); box-shadow:0 8px 25px rgba(217,119,6,.24),inset 0 1px 0 rgba(255,255,255,.18); }
+  @keyframes alertBackdropIn { from { opacity:0; } to { opacity:1; } }
+  @keyframes alertCardEntrance { from { opacity:0; transform:translateY(35px) scale(.91) rotateX(8deg); filter:blur(8px); } to { opacity:1; transform:translateY(0) scale(1) rotateX(0); filter:blur(0); } }
+  @keyframes alertGalaxy { to { transform:rotate(360deg); } }
+  @keyframes alertBorderFlow { to { filter:hue-rotate(360deg); } }
+  @keyframes alertOrbFloat { to { transform:translate3d(35px,-22px,0) scale(1.18); opacity:.38; } }
+  @keyframes alertConfettiDrift { 0%,100% { transform:translateY(0); opacity:.45; } 50% { transform:translateY(8px); opacity:.85; } }
+  @keyframes alertPulse { 0% { box-shadow:0 0 0 0 rgba(74,222,128,.65); } 75%,100% { box-shadow:0 0 0 10px rgba(74,222,128,0); } }
+  @keyframes alertIconFloat { 0%,100% { transform:translateY(0) rotate(-2deg); } 50% { transform:translateY(-7px) rotate(2deg); } }
+  @keyframes alertKeywordPop { from { opacity:0; transform:translateY(9px) scale(.86); } to { opacity:1; transform:translateY(0) scale(1); } }
+  @keyframes alertTextShimmer { to { background-position:220% center; } }
+  @keyframes alertScan { 0%,100% { transform:translateY(-60%); opacity:0; } 35%,60% { opacity:1; } 90% { transform:translateY(850%); opacity:0; } }
+  @keyframes alertTrophyBounce { 0%,100% { transform:translateY(0) rotate(-5deg); } 50% { transform:translateY(-8px) rotate(5deg); } }
+  @media(max-width:620px) {
+    .alert-card { padding:25px 18px 19px; border-radius:21px; }
+    .alert-bottom { align-items:stretch; flex-direction:column; }
+    .alert-footnote { justify-content:center; }
+    .alert-confirm-btn { width:100%; }
+  }
+  @media(prefers-reduced-motion:reduce) {
+    .giveaway-alert-backdrop::before,.giveaway-alert-backdrop::after,.alert-card::before,.alert-orb,.alert-confetti,.alert-live-dot,.alert-mini-pulse,.alert-icon-wrap,.alert-icon-gold span,.alert-main-title span,.alert-keyword,.alert-scanline { animation:none !important; }
+  }
+
 </style></head>
 <body>
 <div class="app-shell">
@@ -2345,26 +2434,41 @@ const HTML = `<!DOCTYPE html>
 
 
 
-  <div id="giveawayDetectedOverlay" class="modal-backdrop" hidden>
-    <div class="modal win-modal" role="dialog" aria-modal="true" aria-labelledby="giveawayDetectedTitle">
-      <h2 class="win-title" id="giveawayDetectedTitle">🎁 GIVEAWAY ERKANNT!</h2>
-      <div class="win-details" id="giveawayDetectedDetails"></div>
-      <div class="win-actions">
-        <button class="btn btn-primary" id="closeGiveawayDetected">Alles klar</button>
+  <div id="giveawayDetectedOverlay" class="modal-backdrop giveaway-alert-backdrop" hidden>
+    <div class="alert-card alert-card-detected" role="dialog" aria-modal="true" aria-labelledby="giveawayDetectedTitle">
+      <div class="alert-orb alert-orb-one"></div><div class="alert-orb alert-orb-two"></div>
+      <div class="alert-confetti" aria-hidden="true">✦　✧　✦　✧　✦　✧</div>
+      <div class="alert-topline"><span class="alert-live-dot"></span><span>LIVE CHAT SIGNAL</span><span class="alert-chip">GIVEAWAY</span></div>
+      <div class="alert-icon-wrap"><span>🎁</span></div>
+      <div class="alert-overline">EIN EVENT WURDE ERKANNT</div>
+      <h2 class="alert-main-title" id="giveawayDetectedTitle">GIVEAWAY <span>ERKANNT!</span></h2>
+      <div class="alert-keyword" id="giveawayDetectedKeyword">!join</div>
+      <div class="alert-detail-panel" id="giveawayDetectedDetails"></div>
+      <div class="alert-bottom">
+        <span class="alert-footnote"><span class="alert-mini-pulse"></span> Teilnahme wird vorbereitet</span>
+        <button class="btn alert-confirm-btn" id="closeGiveawayDetected">Alles klar <span>↗</span></button>
       </div>
+      <div class="alert-scanline"></div>
     </div>
   </div>
 
-  <div id="winOverlay" class="modal-backdrop" hidden>
-    <div class="modal win-modal" role="dialog" aria-modal="true" aria-labelledby="winTitle">
-      <h2 class="win-title" id="winTitle">🏆 DU HAST GEWONNEN!</h2>
-      <div class="win-details" id="winDetails"></div>
-      <label class="win-message-label" for="winMessage">Deine Minecraft-Nachricht – selbst senden:</label>
+  <div id="winOverlay" class="modal-backdrop giveaway-alert-backdrop win-alert-backdrop" hidden>
+    <div class="alert-card alert-card-win" role="dialog" aria-modal="true" aria-labelledby="winTitle">
+      <div class="alert-orb alert-orb-one"></div><div class="alert-orb alert-orb-two"></div>
+      <div class="alert-confetti" aria-hidden="true">✦　✧　✦　✧　✦　✧</div>
+      <div class="alert-topline"><span class="alert-live-dot alert-gold-dot"></span><span>WINNER CONFIRMED</span><span class="alert-chip alert-chip-gold">VICTORY</span></div>
+      <div class="alert-icon-wrap alert-icon-gold"><span>🏆</span></div>
+      <div class="alert-overline">DAS IST DEIN MOMENT</div>
+      <h2 class="alert-main-title alert-title-gold" id="winTitle">DU HAST <span>GEWONNEN!</span></h2>
+      <div class="alert-keyword alert-keyword-gold" id="winKeyword"></div>
+      <div class="alert-detail-panel" id="winDetails"></div>
+      <label class="win-message-label alert-message-label" for="winMessage">Deine Minecraft-Nachricht · bearbeiten & kopieren</label>
       <textarea id="winMessage" rows="2"></textarea>
-      <div class="win-actions">
-        <button class="btn btn-quiet" id="closeWin">Schließen</button>
-        <button class="btn btn-primary" id="copyWinMessage">Text kopieren</button>
+      <div class="alert-bottom">
+        <button class="btn btn-quiet alert-secondary-btn" id="closeWin">Schließen</button>
+        <button class="btn alert-confirm-btn alert-gold-btn" id="copyWinMessage">Text kopieren <span>✦</span></button>
       </div>
+      <div class="alert-scanline"></div>
     </div>
   </div>
 
@@ -2489,39 +2593,51 @@ const HTML = `<!DOCTYPE html>
     }
   });
   const detectedQueue = [];
+  function setGiveawayAlertForeground(active) {
+    ipcRenderer.send('giveaway-alert-visibility', !!active);
+  }
+  function finishDetectedAlert() {
+    $('giveawayDetectedOverlay').hidden = true;
+    if (detectedQueue.length) showNextGiveawayDetected();
+    else if ($('winOverlay').hidden) setGiveawayAlertForeground(false);
+  }
   function showNextGiveawayDetected() {
     if (!detectedQueue.length) return;
     const notice = detectedQueue.shift();
-    $('giveawayDetectedTitle').textContent = '🎁 GIVEAWAY ERKANNT! ' + notice.keyword;
+    $('giveawayDetectedTitle').innerHTML = 'GIVEAWAY <span>ERKANNT!</span>';
+    $('giveawayDetectedKeyword').textContent = notice.keyword || 'TEILNAHME';
     $('giveawayDetectedDetails').textContent =
-      'Kanal: ' + notice.channel + ' · ' + notice.chatterCount +
-      ' verschiedene Chatter · erkannt über ' + notice.accountName +
-      '. Das Streamfenster wurde nach vorne geholt.';
+      '📡 Kanal: ' + notice.channel + '  ·  👥 ' + notice.chatterCount +
+      ' verschiedene Chatter  ·  Account: ' + notice.accountName +
+      '. Dein Claimer hat das Signal erkannt und bereitet die Teilnahme vor.';
     $('giveawayDetectedOverlay').hidden = false;
+    setGiveawayAlertForeground(true);
+    $('closeGiveawayDetected').focus();
   }
   ipcRenderer.on('giveaway-detected', (_e, notice) => {
     detectedQueue.push(notice || {});
     if ($('giveawayDetectedOverlay').hidden) showNextGiveawayDetected();
   });
-  $('closeGiveawayDetected').onclick = () => {
-    $('giveawayDetectedOverlay').hidden = true;
-    if (detectedQueue.length) showNextGiveawayDetected();
-  };
+  $('closeGiveawayDetected').onclick = finishDetectedAlert;
   $('giveawayDetectedOverlay').onclick = (e) => {
-    if (e.target === $('giveawayDetectedOverlay')) {
-      $('giveawayDetectedOverlay').hidden = true;
-      if (detectedQueue.length) showNextGiveawayDetected();
-    }
+    if (e.target === $('giveawayDetectedOverlay')) finishDetectedAlert();
   };
 
   const winQueue = [];
+  function finishWinAlert() {
+    $('winOverlay').hidden = true;
+    if (winQueue.length) showNextWin();
+    else if ($('giveawayDetectedOverlay').hidden && !detectedQueue.length) setGiveawayAlertForeground(false);
+  }
   function showNextWin() {
     if (!winQueue.length) return;
     const win = winQueue.shift();
-    $('winTitle').textContent = '🏆 DU HAST GEWONNEN! ' + win.keyword;
-    $('winDetails').textContent = 'Kanal: ' + win.channel + ' · Twitch-Account: ' + win.twitchUsername + ' (' + win.accountName + '). Der passende Stream wurde mit diesem Account geöffnet.';
+    $('winTitle').innerHTML = 'DU HAST <span>GEWONNEN!</span>';
+    $('winKeyword').textContent = win.keyword || 'GIVEAWAY';
+    $('winDetails').textContent = '🏆 Kanal: ' + win.channel + '  ·  Twitch-Account: ' + win.twitchUsername + ' (' + win.accountName + '). Der passende Stream wurde mit diesem Account geöffnet.';
     $('winMessage').value = win.draftText || ('Ing :' + (win.minecraftIgn || 'GameLuchs') + ' pay mir');
     $('winOverlay').hidden = false;
+    setGiveawayAlertForeground(true);
     // Das Textfeld direkt fokussieren, damit die Nachricht sofort bearbeitet werden kann.
     setTimeout(() => {
       if (!$('winOverlay').hidden) {
@@ -2534,15 +2650,9 @@ const HTML = `<!DOCTYPE html>
     winQueue.push(win || {});
     if ($('winOverlay').hidden) showNextWin();
   });
-  $('closeWin').onclick = () => {
-    $('winOverlay').hidden = true;
-    if (winQueue.length) showNextWin();
-  };
+  $('closeWin').onclick = finishWinAlert;
   $('winOverlay').onclick = (e) => {
-    if (e.target === $('winOverlay')) {
-      $('winOverlay').hidden = true;
-      if (winQueue.length) showNextWin();
-    }
+    if (e.target === $('winOverlay')) finishWinAlert();
   };
   $('copyWinMessage').onclick = () => ipcRenderer.send('copyText', $('winMessage').value);
 
@@ -2872,6 +2982,36 @@ app.whenReady().then(() => {
       event.sender.send('giveaway-settings-saved', { ok:!!ok, version });
     }
   });
+  ipcMain.on('giveaway-alert-visibility', (_event, visible) => {
+    if (giveawayAlertTimer) {
+      clearTimeout(giveawayAlertTimer);
+      giveawayAlertTimer = null;
+    }
+    if (!mainWin || mainWin.isDestroyed()) return;
+    if (!visible) {
+      try { mainWin.setAlwaysOnTop(false); } catch { /* Fenster kann bereits geschlossen werden */ }
+      mainWin.flashFrame(false);
+      return;
+    }
+    try {
+      if (mainWin.isMinimized()) mainWin.restore();
+      mainWin.setAlwaysOnTop(true, 'screen-saver');
+      mainWin.show();
+      mainWin.focus();
+      mainWin.flashFrame(true);
+    } catch (error) {
+      console.warn('Giveaway-Popup konnte nicht in den Vordergrund gesetzt werden:', error.message);
+      try { mainWin.setAlwaysOnTop(true); mainWin.show(); mainWin.focus(); } catch { /* Fenster wird geschlossen */ }
+    }
+    // Nur kurz im Vordergrund halten; danach bleibt der Taskleisten-Hinweis aktiv,
+    // bis der Nutzer die Meldung bestätigt.
+    giveawayAlertTimer = setTimeout(() => {
+      giveawayAlertTimer = null;
+      if (mainWin && !mainWin.isDestroyed()) {
+        try { mainWin.setAlwaysOnTop(false); } catch { /* Fenster bereits geschlossen */ }
+      }
+    }, 12000);
+  });
   ipcMain.on('login', (_e, accountId) => openLoginWindow(accountId));
   ipcMain.on('setActiveAccount', (_e, accountId) => {
     if (!ACCOUNTS.some(a => a.id === accountId)) return;
@@ -2927,6 +3067,7 @@ app.whenReady().then(() => {
 
 app.on('before-quit', () => {
   quitting = true;
+  if (giveawayAlertTimer) { clearTimeout(giveawayAlertTimer); giveawayAlertTimer = null; }
   // Standby-Schutz sofort freigeben: Windows verwendet danach wieder die
   // normalen Energieeinstellungen des Nutzers.
   stopKeepAwake();
