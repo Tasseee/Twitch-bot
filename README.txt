@@ -294,7 +294,7 @@ VERSION 1.8.1 – PERFORMANCE, DIAGNOSTICS & BACKUP
   include local history/settings and OS-encrypted Twitch API tokens. Tokens can
   normally only be decrypted under the same OS user profile; Twitch cookies
   and browser login sessions are not exported.
-- The current 1.8.1 work is on branch giveaway-dashboard-1-7-0 and is proposed
+- The current 1.9.0 work is on branch giveaway-dashboard-1-7-0 and is proposed
   in PR #1; it has not been merged into main.
 
 VERSION 1.9.0 – OFFICIAL TWITCH CHAT API
@@ -353,6 +353,27 @@ IMPORTANT API NOTES
   each API account from the dashboard.
 - Twitch can change API/EventSub behavior. An offline build or static syntax
   check does not replace a live login and chat test.
+
+EVENTSUB RELIABILITY
+--------------------
+- The client enforces a welcome timeout and a keepalive watchdog. A silent or
+  stalled WebSocket is closed so the account can reconnect.
+- On Twitch's session_reconnect message, the app opens the supplied reconnect
+  URL and keeps the previous socket until the replacement socket welcomes.
+  It closes the old socket only after the new Welcome message arrives.
+- A failed EventSub subscription for one channel no longer blocks attempts for
+  later channels. That channel keeps using the Twitch-window DOM fallback.
+- Expiring access tokens are refreshed only after Twitch rejects validation
+  with HTTP 401. Network failures and server errors do not rotate refresh tokens.
+
+STATIC SMOKE TESTS
+------------------
+- Run `node tests/verify-static.js` from the extracted project folder.
+- This checks JavaScript syntax for the main Electron file, dashboard and
+  embedded Twitch page scripts, plus static safeguards around OAuth, token
+  encryption, EventSub recovery and renderer data exposure.
+- Static checks do not prove that Twitch OAuth, EventSub or real chat delivery
+  work on a live Windows system.
 
 TEST STATUS FOR 1.9.0
 ---------------------
