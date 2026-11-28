@@ -2082,6 +2082,7 @@ async function startEventSubSocket(accountId, reconnectUrl = null, inheritedSubs
     ready:false,
     sessionId:null,
     subscriptions:inheritedSubscriptions ? new Set(inheritedSubscriptions) : new Set(),
+    messageIds:reconnectUrl && previousClient && previousClient.messageIds ? previousClient.messageIds : new Set(),
     subscriptionErrors:new Map(),
     previousClient:reconnectUrl ? previousClient : null,
     auth:auth || (reconnectUrl && previousClient ? previousClient.auth : null),
@@ -2160,7 +2161,16 @@ async function startEventSubSocket(accountId, reconnectUrl = null, inheritedSubs
         log('Twitch hat ein EventSub-Abonnement für ' + accountName(accountId) + ' widerrufen: ' + String(revoked.status || 'unbekannt'));
         return;
       }
-      if (metadata.message_type !== 'notification' || metadata.subscription && metadata.subscription.type !== 'channel.chat.message') return;
+      const subscription = payload.subscription || {};
+      if (metadata.message_type !== 'notification' || subscription.type !== 'channel.chat.message') return;
+      const messageId = String(metadata.message_id || '');
+      if (messageId) {
+        if (client.messageIds.has(messageId)) return;
+        client.messageIds.add(messageId);
+        if (client.messageIds.size > 1000) {
+          client.messageIds.delete(client.messageIds.values().next().value);
+        }
+      }
       const chat = payload.event || {};
       const channel = String(chat.broadcaster_user_login || '').toLowerCase();
       const chatter = String(chat.chatter_user_login || '');
