@@ -74,6 +74,25 @@ for (const name of [
   });
 }
 
+check('Chromium error pages are recognized even when they contain browser error text', () => {
+  const script = extractLiteral('STREAM_PAGE_HEALTH_JS');
+  assert.match(script, /isBrowserError \|\| \(isTwitch && !hasTwitchContent\)/);
+  assert.doesNotMatch(script, /bodyText\.length >= 12/);
+});
+
+check('Renderer crashes trigger bounded stream-window recovery', () => {
+  assert.match(source, /on\('render-process-gone'/);
+  assert.match(source, /handleStreamPageProblem\(s, 'renderer-gone'[\s\S]{0,80}true\)/);
+  assert.match(source, /typeof wc\.getURL === 'function' \? wc\.getURL\(\)/);
+  assert.match(source, /wc\.loadURL\(s\.url\)/);
+});
+
+check('Concurrent saves use unique temporary files and avoid stale shutdown writes', () => {
+  assert.match(source, /\\.tmp-' \+ process\.pid \+ '-' \+ revision/);
+  assert.match(source, /if \(quitting \|\| revision !== saveRevision\)/);
+  assert.match(source, /if \(saveWriteBusy && !quitSaveWaitActive\)/);
+});
+
 check('Blank Twitch pages are detected by the embedded health probe', () => {
   const script = extractLiteral('STREAM_PAGE_HEALTH_JS');
   assert.match(script, /document\.readyState === 'complete'/);
