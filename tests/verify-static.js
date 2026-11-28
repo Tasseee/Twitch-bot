@@ -190,5 +190,24 @@ check('Five title clicks unlock a playable 30-second star-catching mini-game', (
   assert.match(source, /id="miniGameOverlay"/);
 });
 
+check('Nebula Drift includes a full canvas arcade game with waves, hazards, pickups and lives', () => {
+  assert.match(source, /id="miniGameCanvas"/);
+  assert.match(source, /MINI_GAME_DURATION_MS = 60000/);
+  assert.match(source, /state\.wave=Math\.min\(4,1\+Math\.floor\(state\.elapsed\/15\)\)/);
+  assert.match(source, /spawnMiniGameObject\('meteor'\)/);
+  assert.match(source, /spawnMiniGameObject\('shield'\)/);
+  assert.match(source, /miniGameState\.lives-=1/);
+  assert.match(source, /miniGameState\.combo\+=1/);
+});
+
+check('Nebula Drift supports keyboard, touch controls, pause and clean close', () => {
+  assert.match(source, /ArrowUp:'up',KeyW:'up'/);
+  assert.match(source, /pointerdown/);
+  assert.match(source, /function toggleMiniGamePause\(\)/);
+  assert.match(source, /function closeMiniGame\(\)/);
+  assert.match(source, /cancelAnimationFrame\(miniGameFrame\)/);
+  assert.match(source, /id="miniGamePauseButton"/);
+});
+
 console.log('PASS: ' + checks.length + ' static checks');
 for (const name of checks) console.log('  ✓ ' + name);
