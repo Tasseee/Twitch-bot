@@ -62,7 +62,7 @@ let inspectionQueueBusy = false;
 let nextId = 1;
 let mainWin;
 let quitting = false;
-const CHAT_CAPTURE_JS = "(function(){\n  const selector = '[data-a-target=\"chat-line-message\"]';\n  if (!document.body) return [];\n  let state = window.__tcGiveawayChatState;\n  if (!state) {\n    const queue = [];\n    const seen = new WeakSet();\n    const extractRows = node => {\n      if (!node || node.nodeType !== 1) return [];\n      const rows = [];\n      if (node.matches && node.matches(selector)) rows.push(node);\n      if (node.querySelectorAll) rows.push(...node.querySelectorAll(selector));\n      return rows;\n    };\n    const remember = (row, emit) => {\n      if (!row || seen.has(row)) return;\n      seen.add(row);\n      const user = row.querySelector('[data-a-target=\"chat-message-username\"]');\n      const body = row.querySelector('[data-a-target=\"chat-line-message-body\"]');\n      const username = String(user ? (user.innerText || user.textContent) : '').trim().replace(/^@/, '');\n      const message = String(body ? (body.innerText || body.textContent) : '').replace(/\\\\s+/g, ' ').trim();\n      if (emit && username && message) {\n        queue.push({ username, message });\n        if (queue.length > 500) queue.splice(0, queue.length - 500);\n      }\n    };\n    document.querySelectorAll(selector).forEach(row => remember(row, false));\n    const observer = new MutationObserver(records => {\n      for (const record of records) {\n        for (const node of record.addedNodes) {\n          for (const row of extractRows(node)) remember(row, true);\n        }\n      }\n    });\n    observer.observe(document.body, { childList:true, subtree:true });\n    state = { queue, observer };\n    window.__tcGiveawayChatState = state;\n  }\n  return state.queue.splice(0, 150);\n})()";
+const CHAT_CAPTURE_JS = "(function(){\n  const selector = '[data-a-target=\"chat-line-message\"]';\n  if (!document.body) return [];\n  let state = window.__tcGiveawayChatState;\n  if (!state) {\n    const queue = [];\n    const seen = new WeakSet();\n    const extractRows = node => {\n      if (!node || node.nodeType !== 1) return [];\n      const rows = [];\n      if (node.matches && node.matches(selector)) rows.push(node);\n      if (node.querySelectorAll) rows.push(...node.querySelectorAll(selector));\n      return rows;\n    };\n    const remember = (row, emit) => {\n      if (!row || seen.has(row)) return;\n      seen.add(row);\n      const user = row.querySelector('[data-a-target=\"chat-message-username\"]');\n      const body = row.querySelector('[data-a-target=\"chat-line-message-body\"]');\n      const username = String(user ? (user.innerText || user.textContent) : '').trim().replace(/^@/, '');\n      const message = String(body ? (body.innerText || body.textContent) : '').replace(/\\s+/g, ' ').trim();\n      if (emit && username && message) {\n        queue.push({ username, message });\n        if (queue.length > 500) queue.splice(0, queue.length - 500);\n      }\n    };\n    document.querySelectorAll(selector).forEach(row => remember(row, false));\n    const observer = new MutationObserver(records => {\n      for (const record of records) {\n        for (const node of record.addedNodes) {\n          for (const row of extractRows(node)) remember(row, true);\n        }\n      }\n    });\n    observer.observe(document.body, { childList:true, subtree:true });\n    state = { queue, observer };\n    window.__tcGiveawayChatState = state;\n  }\n  return state.queue.splice(0, 150);\n})()";
 const GIVEAWAY_SEND_JS = "(async function(message){\n  const input = document.querySelector('[data-a-target=\"chat-input\"]') ||\n    document.querySelector('[contenteditable=\"true\"][role=\"textbox\"]') ||\n    document.querySelector('[contenteditable=\"true\"]');\n  if (!input) return { ok:false, reason:'Twitch-Chat-Eingabefeld nicht gefunden. Ist dieser Account angemeldet?' };\n  try {\n    input.focus();\n    if (input.isContentEditable) {\n      document.execCommand('selectAll', false, null);\n      document.execCommand('insertText', false, message);\n    } else {\n      const proto = input.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;\n      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;\n      if (setter) setter.call(input, message); else input.value = message;\n    }\n    input.dispatchEvent(new InputEvent('input', { bubbles:true, inputType:'insertText', data:message }));\n    await new Promise(resolve => setTimeout(resolve, 180));\n    const send = document.querySelector('[data-a-target=\"chat-send-button\"]');\n    if (send) {\n      if (send.disabled || send.getAttribute('aria-disabled') === 'true') {\n        return { ok:false, reason:'Twitch-Chat-Senden ist gerade deaktiviert (z. B. Anmeldung, Slow Mode oder Chat-Beschränkung).' };\n      }\n      send.click();\n      return { ok:true, method:'button' };\n    }\n    input.dispatchEvent(new KeyboardEvent('keydown', { key:'Enter', code:'Enter', keyCode:13, which:13, bubbles:true }));\n    return { ok:true, method:'enter' };\n  } catch (error) {\n    return { ok:false, reason:String(error && error.message || error) };\n  }\n})(__MESSAGE__)";
 
 // ---------- Daten speichern / laden ----------
@@ -976,13 +976,18 @@ async function openWinnerStream(channel, accountId) {
     );
   }
   if (!target) throw new Error('Stream-Eintrag für den Gewinner-Account fehlt.');
-  if (hasStreamWindow(target)) {
-    if (target.win.isMinimized()) target.win.restore();
-    else target.win.show();
-    target.win.focus();
-  } else {
-    target.showAfterOpen = true;
+  target.showAfterOpen = true;
+  if (!hasStreamWindow(target)) {
     await enqueueStreamOpen(target, { show:true, startMonitoring:true });
+  } else {
+    if (target.openQueueEntry && target.openQueueEntry.promise) {
+      await target.openQueueEntry.promise;
+    }
+    if (hasStreamWindow(target)) {
+      if (target.win.isMinimized()) target.win.restore();
+      else target.win.show();
+      target.win.focus();
+    }
   }
 }
 async function notifyGiveawayWinner(round, accountId, announcement) {
@@ -1006,6 +1011,7 @@ async function notifyGiveawayWinner(round, accountId, announcement) {
     log('Gewinner-Stream konnte nicht automatisch geöffnet werden: ' + error.message);
   }
   if (mainWin && !mainWin.isDestroyed()) {
+    if (mainWin.isMinimized()) mainWin.restore();
     mainWin.show();
     mainWin.focus();
     mainWin.webContents.send('giveaway-win', {
@@ -1649,6 +1655,7 @@ async function probeOfflineStream(s, { showWhenLive = false } = {}) {
         startWatchTimeTimer(s);
         if (!s.paused) startTimer(s);
         startLiveStatusMonitor(s);
+      startGiveawayChatMonitor(s);
         enqueueInspection(s);
         log(nameFromUrl(s.url) + ': OFFLINE-Signal ' + s.offlineConfirmations + '/' + OFFLINE_CONFIRMATIONS_REQUIRED + '. Fenster bleibt unsichtbar und prüft erneut.');
       }
@@ -1663,6 +1670,7 @@ async function probeOfflineStream(s, { showWhenLive = false } = {}) {
       startWatchTimeTimer(s);
       if (!s.paused) startTimer(s);
       startLiveStatusMonitor(s);
+      startGiveawayChatMonitor(s);
       enqueueInspection(s);
       log(nameFromUrl(s.url) + ': Live-Status nicht eindeutig' + ((result && result.ad) ? ' (Werbung erkannt)' : '') + '. Fenster bleibt unsichtbar und wird weiter geprüft.');
     }
@@ -1674,6 +1682,7 @@ async function probeOfflineStream(s, { showWhenLive = false } = {}) {
     s.liveCheckedAt = Date.now();
     startWatchTimeTimer(s);
     startLiveStatusMonitor(s);
+      startGiveawayChatMonitor(s);
     enqueueInspection(s);
     log('Live-Prüfung bei ' + nameFromUrl(s.url) + ' fehlgeschlagen: ' + error.message + '. Fenster bleibt verborgen und wird weiter geprüft.');
   } finally {
@@ -1937,7 +1946,7 @@ const HTML = `<!DOCTYPE html>
   .win-title { margin:2px 0 9px; color:#fde68a; font-size:24px; font-weight:950; text-align:center; }
   .win-details { color:#d7def2; text-align:center; font-size:12px; line-height:1.6; margin-bottom:14px; }
   .win-message-label { display:block; color:#cbd4ea; font-size:11px; font-weight:750; margin:10px 0 6px; }
-  #winMessage { width:100%; min-height:72px; resize:vertical; padding:10px; border:1px solid rgba(153,167,208,.17); border-radius:10px; outline:none; background:#0e1425; color:var(--text); font:12px/1.5 inherit; }
+  #winMessage { width:100%; min-height:72px; resize:vertical; padding:10px; border:1px solid rgba(153,167,208,.17); border-radius:10px; outline:none; background:#0e1425; color:var(--text); font:inherit; font-size:12px; line-height:1.5; }
   .win-actions { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:8px; margin-top:12px; }
   @media(max-width:620px){ .giveaway-grid,.giveaway-account-grid { grid-template-columns:1fr; } }
 
@@ -2176,7 +2185,7 @@ const HTML = `<!DOCTYPE html>
       const el = $(id);
       if (document.activeElement !== el) el.value = value == null ? '' : String(value);
     };
-    $('giveawayEnabled').checked = !!cfg.enabled;
+    if (document.activeElement !== $('giveawayEnabled')) $('giveawayEnabled').checked = !!cfg.enabled;
     setValue('giveawayKeywords', cfg.keywords || '15m, 100m, !join');
     setValue('giveawayMinChatters', cfg.minChatters || 5);
     const names = cfg.accountUsernames || {};
