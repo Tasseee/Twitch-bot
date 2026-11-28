@@ -96,6 +96,27 @@ DATA AND COMPATIBILITY
   visibly confirms an increase of at least 50 points. If the balance cannot
   confirm it, the log says so and no 50-point claim is added.
 
+REAL TWITCH POINTS VERIFICATION
+- Before clicking a bonus chest, the app first confirms the chest is visible and
+  reads the current Channel Points balance from Twitch's visible chat panel.
+- It does not click the chest if the pre-click balance cannot be read.
+- After the click, it reads the balance again up to six times. A 50-point chest
+  is counted only if the visible balance rises by at least 50.
+- After each five minutes of locally observed LIVE time, it checks the real
+  Twitch balance. Only the difference that Twitch actually displays is logged;
+  if no increase is visible, the app records zero and retries at the next
+  five-minute block instead of estimating +10.
+- Extra balance changes visible at the same time as a chest click are retained
+  as observed balance changes, not silently discarded.
+- Old unverified estimates in the previous watch/streak/claim history are
+  preserved in the data file but excluded from current totals and rankings.
+- The app's local LIVE-time timer is not Twitch's own watch-time confirmation.
+  Twitch decides whether/when it credits points, subscription multipliers,
+  active-watching bonuses and Watch Streak rewards. The dashboard only counts
+  point changes that it can read from the signed-in Twitch session.
+- The viewer balance is read from Twitch's visible chat panel; it is not an
+  official Helix balance endpoint. Twitch's page structure can change.
+
 OTHER BEHAVIOUR
 - Stream windows are kept minimized/in the taskbar after opening.
 - Account statistics and local watch-time estimates are separated.
