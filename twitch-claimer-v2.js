@@ -1984,6 +1984,16 @@ async function sendTwitchChatMessageApi(accountId, channel, message) {
   }
   return { accepted:true, messageId:String(item.message_id || '') };
 }
+function armEventSubKeepalive(client, seconds) {
+  if (!client) return;
+  if (client.keepaliveTimer) clearTimeout(client.keepaliveTimer);
+  const timeoutMs = Math.max(10000, (Number(seconds) || 10) * 1000 + 4000);
+  client.keepaliveTimer = setTimeout(() => {
+    if (eventSubClients.get(client.accountId) !== client || !client.ready) return;
+    log('Twitch EventSub für ' + accountName(client.accountId) + ' sendet kein Keepalive mehr. Verbindung wird erneuert.');
+    try { client.socket.close(); } catch {}
+  }, timeoutMs);
+}
 function isEventSubConnected(accountId, channelName = '') {
   const client = eventSubClients.get(accountId);
   const channel = String(channelName || '').toLowerCase();
@@ -1999,20 +2009,39 @@ async function ensureEventSubSubscriptions(accountId, client) {
     .map(stream => nameFromUrl(stream.url).toLowerCase()).filter(Boolean))];
   for (const channel of channels) {
     if (client.subscriptions.has(channel)) continue;
-    const users = await twitchHelixRequest(auth.clientId, auth.accessToken, '/users?login=' + encodeURIComponent(channel));
-    const broadcaster = users && Array.isArray(users.data) ? users.data[0] : null;
-    if (!broadcaster || !broadcaster.id) continue;
-    await twitchHelixRequest(auth.clientId, auth.accessToken, '/eventsub/subscriptions', 'POST', {
-      type:'channel.chat.message',
-      version:'1',
-      condition:{broadcaster_user_id:String(broadcaster.id),user_id:String(auth.userId)},
-      transport:{method:'websocket',session_id:client.sessionId}
-    });
-    client.subscriptions.add(channel);
-    const matchingStream = [...streams.values()].find(stream =>
-      stream.accountId === accountId && nameFromUrl(stream.url).toLowerCase() === channel
-    );
-    if (matchingStream) startGiveawayChatMonitor(matchingStream);
+    try {
+      const users = await twitchHelixRequest(auth.clientId, auth.accessToken, '/users?login=' + encodeURIComponent(channel));
+      const broadcaster = users && Array.isArray(users.data) ? users.data[0] : null;
+      if (!broadcaster || !broadcaster.id) throw new Error('Kanal wurde von Twitch nicht gefunden.');
+      await twitchHelixRequest(auth.clientId, auth.accessToken, '/eventsub/subscriptions', 'POST', {
+        type:'channel.chat.message',
+        version:'1',
+        condition:{broadcaster_user_id:String(broadcaster.id),user_id:String(auth.userId)},
+        transport:{method:'websocket',session_id:client.sessionId}
+      });
+      client.subscriptions.add(channel);
+      for (const stream of streams.values()) {
+        if (stream.accountId === accountId && nameFromUrl(stream.url).toLowerCase() === channel) {
+          stream.broadcasterUserId = String(broadcaster.id);
+        }
+      }
+      client.subscriptionErrors.delete(channel);
+      const matchingStream = [...streams.values()].find(stream =>
+        stream.accountId === accountId && nameFromUrl(stream.url).toLowerCase() === channel
+      );
+      if (matchingStream) startGiveawayChatMonitor(matchingStream);
+    } catch (error) {
+      const message = String(error && error.message || error).slice(0, 180);
+      const previous = client.subscriptionErrors.get(channel);
+      if (!previous || previous.message !== message || Date.now() - previous.at > 5 * 60 * 1000) {
+        log('EventSub-Abo für #' + channel + ' (' + accountName(accountId) + ') nicht verfügbar: ' + message + '. Für diesen Kanal bleibt der Twitch-Fenster-Fallback aktiv.');
+        client.subscriptionErrors.set(channel, {message,at:Date.now()});
+      }
+      const matchingStream = [...streams.values()].find(stream =>
+        stream.accountId === accountId && nameFromUrl(stream.url).toLowerCase() === channel
+      );
+      if (matchingStream) startGiveawayChatMonitor(matchingStream);
+    }
   }
 }
 async function startEventSubSocket(accountId, reconnectUrl = null, inheritedSubscriptions = null) {
@@ -2027,6 +2056,7 @@ async function startEventSubSocket(accountId, reconnectUrl = null, inheritedSubs
     eventSubReconnectTimers.delete(accountId);
   }
   const auth = await getValidTwitchApiAuth(accountId);
+  const previousClient = eventSubClients.get(accountId) || null;
   const socket = new WebSocketCtor(reconnectUrl || 'wss://eventsub.wss.twitch.tv/ws');
   const client = {
     accountId,
@@ -2034,6 +2064,9 @@ async function startEventSubSocket(accountId, reconnectUrl = null, inheritedSubs
     ready:false,
     sessionId:null,
     subscriptions:inheritedSubscriptions ? new Set(inheritedSubscriptions) : new Set(),
+    subscriptionErrors:new Map(),
+    previousClient:reconnectUrl ? previousClient : null,
+    keepaliveTimer:null,
     reconnecting:!!reconnectUrl
   };
   eventSubClients.set(accountId, client);
@@ -2044,10 +2077,20 @@ async function startEventSubSocket(accountId, reconnectUrl = null, inheritedSubs
       catch { return; }
       const metadata = packet && packet.metadata || {};
       const payload = packet && packet.payload || {};
+      armEventSubKeepalive(client, payload.session && payload.session.keepalive_timeout_seconds || client.keepaliveSeconds || 10);
       if (metadata.message_type === 'session_welcome') {
         client.ready = true;
         client.sessionId = payload.session && payload.session.id || null;
+        client.keepaliveSeconds = Number(payload.session && payload.session.keepalive_timeout_seconds) || 10;
+        armEventSubKeepalive(client, client.keepaliveSeconds);
         if (eventSubClients.get(accountId) !== client) return;
+        // Twitch transfers the subscriptions to the replacement socket. Close
+        // the old socket only after the new Welcome arrived, as required by Twitch.
+        if (client.previousClient) {
+          if (client.previousClient.keepaliveTimer) clearTimeout(client.previousClient.keepaliveTimer);
+          try { client.previousClient.socket.close(); } catch {}
+          client.previousClient = null;
+        }
         for (const stream of streams.values()) {
           if (stream.accountId === accountId && stream.giveawayTimer) {
             clearInterval(stream.giveawayTimer);
@@ -2070,6 +2113,20 @@ async function startEventSubSocket(accountId, reconnectUrl = null, inheritedSubs
           .catch(error => log('Twitch EventSub-Reconnect für ' + accountName(accountId) + ' fehlgeschlagen: ' + error.message));
         return;
       }
+      if (metadata.message_type === 'revocation') {
+        const revoked = payload.subscription || {};
+        if (revoked.type === 'channel.chat.message') {
+          const broadcasterId = String(revoked.condition && revoked.condition.broadcaster_user_id || '');
+          for (const stream of streams.values()) {
+            if (stream.accountId === accountId && String(stream.broadcasterUserId || '') === broadcasterId) {
+              client.subscriptions.delete(nameFromUrl(stream.url).toLowerCase());
+              startGiveawayChatMonitor(stream);
+            }
+          }
+        }
+        log('Twitch hat ein EventSub-Abonnement für ' + accountName(accountId) + ' widerrufen: ' + String(revoked.status || 'unbekannt'));
+        return;
+      }
       if (metadata.message_type !== 'notification' || metadata.subscription && metadata.subscription.type !== 'channel.chat.message') return;
       const chat = payload.event || {};
       const channel = String(chat.broadcaster_user_login || '').toLowerCase();
@@ -2085,9 +2142,16 @@ async function startEventSubSocket(accountId, reconnectUrl = null, inheritedSubs
     });
   });
   socket.addEventListener('close', () => {
-    if (eventSubClients.get(accountId) !== client) return;
-    eventSubClients.delete(accountId);
+    if (client.keepaliveTimer) { clearTimeout(client.keepaliveTimer); client.keepaliveTimer = null; }
     client.ready = false;
+    if (eventSubClients.get(accountId) !== client) return;
+    if (client.previousClient && client.previousClient.socket && client.previousClient.socket.readyState === 1) {
+      eventSubClients.set(accountId, client.previousClient);
+      client.previousClient = null;
+      sendState();
+      return;
+    }
+    eventSubClients.delete(accountId);
     for (const stream of streams.values()) {
       if (stream.accountId === accountId) startGiveawayChatMonitor(stream);
     }
@@ -4505,7 +4569,10 @@ app.on('before-quit', () => {
   if (eventSubSyncTimer) { clearInterval(eventSubSyncTimer); eventSubSyncTimer = null; }
   for (const timer of eventSubReconnectTimers.values()) clearTimeout(timer);
   eventSubReconnectTimers.clear();
-  for (const client of eventSubClients.values()) { try { client.socket.close(); } catch {} }
+  for (const client of eventSubClients.values()) {
+    if (client.keepaliveTimer) clearTimeout(client.keepaliveTimer);
+    try { client.socket.close(); } catch {}
+  }
   eventSubClients.clear();
   if (overlayWin && !overlayWin.isDestroyed()) { try { overlayWin.close(); } catch {} overlayWin = null; }
   // Standby-Schutz sofort freigeben: Windows verwendet danach wieder die
