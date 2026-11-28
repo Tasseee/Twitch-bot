@@ -1053,24 +1053,34 @@ async function tick(s) {
   try {
     const wc = s.win.webContents;
     if (!wc || wc.isDestroyed() || wc.isLoading()) return;
+    // Erst prüfen, ob eine Truhe sichtbar ist. Ohne Truhe keine unnötige Balance-Abfrage.
+    const bonusAvailable = await wc.executeJavaScript(EXISTS_JS);
+    if (!bonusAvailable) return;
+
     // Unmittelbar vor dem Klick einen frischen Twitch-Punktestand als Basis lesen.
     const pointsBefore = await readChannelPointsValue(s);
     if (!Number.isInteger(pointsBefore)) {
-      log(name + ': Truhe noch nicht geklickt, weil Twitch den Punktestand davor nicht zuverlässig angezeigt hat. Die Prüfung wird später wiederholt.');
+      if (!s.lastPointsBeforeWarningAt || Date.now() - s.lastPointsBeforeWarningAt > 30000) {
+        s.lastPointsBeforeWarningAt = Date.now();
+        log(name + ': Truhe noch nicht geklickt, weil Twitch den Punktestand davor nicht zuverlässig angezeigt hat. Die Prüfung wird später wiederholt.');
+      }
       return;
     }
     if (!hasStreamWindow(s) || s.win.webContents.isLoading()) return;
-    if (await wc.executeJavaScript(CLICK_JS)) {
-      log('Klickversuch bei ' + name + ': Bonus-Button gefunden und geklickt');
-      await sleep(1200);
-      if (!hasStreamWindow(s)) return;
-      const stillThere = await s.win.webContents.executeJavaScript(EXISTS_JS);
-      const pointsVerified = await verifyBonusPointsIncrease(s, pointsBefore);
-      if (stillThere && !pointsVerified) {
-        log('Klick bei ' + name + ': Bonus-Button wird weiterhin angezeigt und die Erhöhung um 50 Punkte wurde nicht bestätigt. Neuer Versuch folgt.');
-      } else if (stillThere && pointsVerified) {
-        log(name + ': +50 Punkte wurden trotz noch sichtbarem Bonus-Button im Punktestand bestätigt.');
-      }
+    const clicked = await wc.executeJavaScript(CLICK_JS);
+    if (!clicked) {
+      log(name + ': Truhen-Button war nicht mehr verfügbar. Kein Klick und keine Punkte verbucht.');
+      return;
+    }
+    log('Klickversuch bei ' + name + ': Bonus-Button gefunden und geklickt');
+    await sleep(1200);
+    if (!hasStreamWindow(s)) return;
+    const stillThere = await s.win.webContents.executeJavaScript(EXISTS_JS);
+    const pointsVerified = await verifyBonusPointsIncrease(s, pointsBefore);
+    if (stillThere && !pointsVerified) {
+      log('Klick bei ' + name + ': Bonus-Button wird weiterhin angezeigt und die Erhöhung um 50 Punkte wurde nicht bestätigt. Neuer Versuch folgt.');
+    } else if (stillThere && pointsVerified) {
+      log(name + ': +50 Punkte wurden trotz noch sichtbarem Bonus-Button im Punktestand bestätigt.');
     }
   } catch { /* Seite lädt noch */ }
   finally {
@@ -2251,7 +2261,7 @@ const HTML = `<!DOCTYPE html>
     <div class="hint-strip">
       <div class="hint" id="modeHint">Doppelbetrieb ist standardmäßig aktiv. Melde dich separat bei Account 1 und Account 2 an.</div>
       <div class="hint">OFFLINE wird erst nach mehreren eindeutigen Prüfungen bestätigt. Werbung, Ladephasen und unklare Zustände lösen kein Schließen aus.</div>
-      <div class="hint">Watch-Punkte und Streaks sind lokale Schätzungen. Twitch entscheidet selbst, ob Watchtime gutgeschrieben wird.</div>
+      <div class="hint">Es werden nur sichtbare Twitch-Kontostand-Änderungen als echte Punkte gezählt. Die 5-Minuten-LIVE-Zeit wird lokal erfasst; Twitch entscheidet über die tatsächliche Gutschrift.</div>
       <div class="hint">Streams werden nacheinander geöffnet und geprüft, um Lastspitzen zu reduzieren. LIVE-Seiten werden beim automatischen Reload ausgelassen.</div>
     </div>
   </section>
