@@ -109,7 +109,15 @@ function stopKeepAwake() {
 
 function loadData() {
   DATA_LOAD_ERROR = null;
-  if (!DATA_FILE || !fs.existsSync(DATA_FILE)) return;
+  if (!DATA_FILE) return;
+  try {
+    fs.statSync(DATA_FILE);
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return;
+    DATA_LOAD_ERROR = error;
+    console.error('Lokale Twitch-Claimer-Daten sind nicht erreichbar. Die Originaldatei bleibt unverändert:', error);
+    return;
+  }
   try {
     const raw = fs.readFileSync(DATA_FILE, 'utf8');
     const d = JSON.parse(raw);
@@ -187,6 +195,7 @@ function loadData() {
     const reloadInterval = Number(savedSettings.reloadIntervalMinutes);
     const bonusInterval = Number(savedSettings.bonusCheckSeconds);
     data.settings = {
+      ...savedSettings,
       autoReload: !!savedSettings.autoReload,
       // Standardmaessig werden neue Kanaele fuer beide Accounts angelegt.
       openStreamsInBothAccounts: savedSettings.openStreamsInBothAccounts !== false,
@@ -198,6 +207,7 @@ function loadData() {
     const savedUsernames = savedGiveaway.accountUsernames && typeof savedGiveaway.accountUsernames === 'object' ? savedGiveaway.accountUsernames : {};
     const cleanSavedName = name => /^[A-Za-z0-9_]{3,25}$/.test(String(name || '').trim()) ? String(name).trim() : '';
     data.settings.giveaway = {
+      ...savedGiveaway,
       enabled:!!savedGiveaway.enabled,
       keywords:String(savedGiveaway.keywords || DEFAULT_GIVEAWAY_SETTINGS.keywords).slice(0, 500),
       minChatters:Math.max(3, Math.min(50, Math.round(Number(savedGiveaway.minChatters) || 5))),
@@ -1520,7 +1530,13 @@ async function submitGiveawayEntry(round, account) {
       } else {
         if (!result || !result.needsEnter) throw new Error(result && result.reason || 'Twitch hat die Nachricht nicht angenommen.');
         // Ein echter Electron-Tastendruck ist der Fallback, wenn der Button fehlt/deaktiviert ist
-        // oder der erste Klick den Text im Editor gelassen hat.
+        // oder der erste Klick den Text im Editor gelassen hat. Das Streamfenster bei Bedarf
+        // sichtbar, aber ohne erzwungenen Fokuswechsel anzeigen.
+        try {
+          if (target.win.isMinimized()) target.win.restore();
+          target.win.showInactive();
+          if (typeof wc.focus === 'function') wc.focus();
+        } catch { /* Fenster kann während des Sendeversuchs geschlossen werden */ }
         wc.sendInputEvent({ type:'keyDown', keyCode:'ENTER' });
         wc.sendInputEvent({ type:'keyUp', keyCode:'ENTER' });
         let inputCleared = false;
