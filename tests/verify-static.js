@@ -104,7 +104,7 @@ check('EventSub reconnect, keepalive and per-channel fallback are guarded', () =
 });
 
 check('Transient API failures do not rotate refresh tokens', () => {
-  assert.match(source, /Twitch API \(401\)/);
+  assert.ok(source.includes('Twitch API \\(401\\)'), 'Missing explicit 401-only refresh guard');
 });
 
 check('The renderer receives public connection state, not token records', () => {
