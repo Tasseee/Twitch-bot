@@ -1006,7 +1006,6 @@ const STREAM_PAGE_HEALTH_JS = `(function(){
   const bodyText = String(body ? (body.innerText || body.textContent || '') : '').replace(/\\s+/g, ' ').trim();
   const main = document.querySelector('main, [role="main"]');
   const mainText = String(main ? (main.innerText || main.textContent || '') : '').replace(/\\s+/g, ' ').trim();
-  const isBrowserError = location.protocol === 'chrome-error:' || url === 'about:blank';
   const mainHasContent = !!main && mainText.length >= 24;
   const hasTwitchContent = !!document.querySelector(
     '[data-a-target="video-player"], .video-player, .persistent-player, ' +
