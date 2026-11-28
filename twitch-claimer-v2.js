@@ -21,6 +21,7 @@ const WATCH_TIME_TICK_MS = 10 * 1000; // lokale Live-Watchzeit in 10-Sekunden-Sc
 const WATCH_TIME_BLOCK_MS = 5 * 60 * 1000; // normale Kanalpunkte alle 5 Minuten
 const WATCH_STREAK_MIN_SESSION_MS = 10 * 60 * 1000; // Mindest-Watchzeit je beobachtetem Stream
 const WATCH_STREAK_MIN_GAP_MS = 30 * 60 * 1000; // Mindestabstand zwischen beobachteten Streams
+const MAX_AUTO_BALANCE_DELTA = 600; // Größere Sprünge werden als neuer Ausgangsstand übernommen, nicht als Gewinn verbucht.
 // ===========================
 
 // Jeder Account bekommt eine eigene persistente Electron-Session (eigene Twitch-Cookies).
@@ -294,9 +295,8 @@ function startWatchSession(s) {
     state.currentSessionCreditedBlocks = 0;
     state.currentSessionQualified = false;
     state.sessionStreakEligible = false;
-    // Jede neue LIVE-Sitzung bekommt einen frischen Twitch-Balance-Ausgangspunkt.
-    s.lastObservedChannelPoints = null;
-    s.lastObservedChannelPointsAt = null;
+    // Der bestätigte Kontostand-Ausgangspunkt bleibt über LIVE-Sitzungen hinweg erhalten.
+    // So werden vorhandene Punkte auch beim nächsten Streamstart nicht erneut gezählt.
     s.pendingWatchPointsMinutes = 0;
     s.pendingWatchPointsCheck = false;
     saveData();
@@ -868,16 +868,8 @@ async function readChannelPointsValue(s) {
       points = result.points;
       s.channelPoints = points;
       s.channelPointsStatus = 'ok';
-      // First visible reading becomes the baseline. Do not invent historical points.
-      if (!Number.isInteger(s.lastObservedChannelPoints)) {
-        s.lastObservedChannelPoints = points;
-        s.lastObservedChannelPointsAt = Date.now();
-      }
-      if (previous !== points) {
-        sendState();
-      } else {
-        sendState();
-      }
+      if (previous !== points) sendState();
+      else sendState();
     } else {
       s.channelPointsStatus = 'unavailable';
       sendState();
@@ -899,6 +891,115 @@ async function readChannelPoints(s) {
   await readChannelPointsValue(s);
 }
 
+// Ein einzelner UI-Wert kann beim Twitch-Laden kurz veraltet oder unvollständig sein.
+// Deshalb wird ein Kontostand erst akzeptiert, wenn mehrere aufeinanderfolgende
+// Messungen denselben Wert zeigen.
+async function readStableChannelPointsValue(s, { samples = 5, consecutive = 3, delayMs = 900 } = {}) {
+  let candidate = null;
+  let sameCount = 0;
+  let busyWaits = 0;
+  for (let attempt = 0; attempt < samples; attempt++) {
+    if (!hasStreamWindow(s)) return null;
+    if (s.pointsBusy) {
+      if (busyWaits++ > 20) return null;
+      await sleep(200);
+      attempt--;
+      continue;
+    }
+    const value = await readChannelPointsValue(s);
+    if (Number.isInteger(value)) {
+      if (value === candidate) sameCount++;
+      else {
+        candidate = value;
+        sameCount = 1;
+      }
+      if (sameCount >= consecutive) return value;
+    } else {
+      candidate = null;
+      sameCount = 0;
+    }
+    if (attempt < samples - 1) await sleep(delayMs);
+  }
+  return null;
+}
+
+async function ensureChannelPointsBaseline(s) {
+  if (!s || !hasStreamWindow(s)) return null;
+  if (s.pointsBaselineReady && Number.isInteger(s.lastObservedChannelPoints)) {
+    return s.lastObservedChannelPoints;
+  }
+  if (s.pointsBaselineBusy) {
+    for (let attempt = 0; attempt < 40 && s.pointsBaselineBusy; attempt++) await sleep(200);
+    if (s.pointsBaselineReady && Number.isInteger(s.lastObservedChannelPoints)) {
+      return s.lastObservedChannelPoints;
+    }
+    if (s.pointsBaselineBusy) return null;
+  }
+
+  s.pointsBaselineBusy = true;
+  try {
+    const initial = await readStableChannelPointsValue(s, { samples:6, consecutive:3, delayMs:1000 });
+    if (!Number.isInteger(initial)) return null;
+    s.lastObservedChannelPoints = initial;
+    s.lastObservedChannelPointsAt = Date.now();
+    s.pointsBaselineReady = true;
+    log(nameFromUrl(s.url) + ': stabiler Ausgangsstand von ' + initial.toLocaleString('de-DE') +
+      ' Kanalpunkten gespeichert. Bereits vorhandene Punkte werden nicht als neu gezählt.');
+    return initial;
+  } finally {
+    s.pointsBaselineBusy = false;
+  }
+}
+
+// Übernimmt nur bestätigte Erhöhungen. Ein unplausibel großer Sprung (z. B.
+// 0 → 1.300 beim Nachladen der Twitch-Anzeige) wird als korrigierter Ausgangsstand
+// behandelt und ausdrücklich NICHT als neu verdiente Punkte verbucht.
+function syncObservedChannelBalance(s, current, source, minutes = 5) {
+  if (!s || !Number.isInteger(current)) return 0;
+  const channel = nameFromUrl(s.url);
+  const previous = s.lastObservedChannelPoints;
+  if (!s.pointsBaselineReady || !Number.isInteger(previous)) {
+    s.lastObservedChannelPoints = current;
+    s.lastObservedChannelPointsAt = Date.now();
+    s.pointsBaselineReady = true;
+    log(channel + ': Ausgangsstand von ' + current.toLocaleString('de-DE') +
+      ' Kanalpunkten übernommen; vorhandene Punkte werden nicht gutgeschrieben.');
+    return 0;
+  }
+
+  const delta = current - previous;
+  if (delta > 0) {
+    const blocks = Math.max(1, Math.ceil((Number(minutes) || 5) / 5));
+    const maxPlausibleDelta = 450 + blocks * 80;
+    s.lastObservedChannelPoints = current;
+    s.lastObservedChannelPointsAt = Date.now();
+    if (delta > maxPlausibleDelta) {
+      log(channel + ': ungewöhnlicher Kontostand-Sprung von +' + delta.toLocaleString('de-DE') +
+        ' erkannt. Als neuer Ausgangsstand übernommen, aber NICHT als neue Punkte gezählt.');
+      sendState();
+      return 0;
+    }
+    data.watchHistory.push({
+      t:Date.now(), accountId:s.accountId, ch:channel.toLowerCase(),
+      p:delta, minutes:Number(minutes) || 0, verified:true, source,
+      pointsBefore:previous, pointsAfter:current
+    });
+    if (data.watchHistory.length > 50000) data.watchHistory.splice(0, 5000);
+    saveData();
+    log('+' + delta.toLocaleString('de-DE') + ' neue Channel Points bei ' + channel +
+      ' bestätigt (' + previous.toLocaleString('de-DE') + ' → ' +
+      current.toLocaleString('de-DE') + ').');
+    sendState();
+  } else if (delta < 0) {
+    s.lastObservedChannelPoints = current;
+    s.lastObservedChannelPointsAt = Date.now();
+    log(channel + ': Twitch-Kontostand ist um ' + Math.abs(delta).toLocaleString('de-DE') +
+      ' gesunken. Der Rückgang wird nicht als Verdienst gezählt.');
+    sendState();
+  }
+  return delta;
+}
+
 async function verifyObservedWatchPoints(s) {
   if (!s || !hasStreamWindow(s) || s.liveStatus !== 'live') return;
   if (s.busy || s.pointsBusy || s.watchPointsBusy) {
@@ -908,55 +1009,44 @@ async function verifyObservedWatchPoints(s) {
   s.watchPointsBusy = true;
   const channel = nameFromUrl(s.url);
   try {
-    let baseline = s.lastObservedChannelPoints;
+    const baseline = await ensureChannelPointsBaseline(s);
     if (!Number.isInteger(baseline)) {
-      baseline = await readChannelPointsValue(s);
-      if (!Number.isInteger(baseline)) {
-        log(channel + ': Twitch-Punktestand noch nicht lesbar. Keine Watch-Punkte geschätzt.');
-        return;
-      }
-    }
-
-    let latest = null;
-    // Twitch kann die automatische Gutschrift verzögert anzeigen.
-    for (let attempt = 0; attempt < 6; attempt++) {
-      if (!hasStreamWindow(s) || s.liveStatus !== 'live') return;
-      if (attempt > 0) await sleep(1500);
-      latest = await readChannelPointsValue(s);
-      if (Number.isInteger(latest) && latest !== baseline) break;
-    }
-
-    if (!Number.isInteger(latest)) {
-      log(channel + ': Twitch-Punktestand nach ' + (s.pendingWatchPointsMinutes || 5) +
-        ' Minuten Live-Zeit nicht lesbar. Es werden keine Punkte geschätzt.');
+      log(channel + ': stabiler Twitch-Ausgangsstand noch nicht lesbar. Es werden keine Punkte geschätzt.');
       return;
     }
 
-    const delta = latest - baseline;
+    let candidate = null;
+    let sameCount = 0;
+    let latest = null;
+    // Eine Änderung muss in mindestens zwei aufeinanderfolgenden Messungen sichtbar sein.
+    for (let attempt = 0; attempt < 8; attempt++) {
+      if (!hasStreamWindow(s) || s.liveStatus !== 'live') return;
+      if (attempt > 0) await sleep(1200);
+      const value = await readChannelPointsValue(s);
+      if (!Number.isInteger(value)) continue;
+      latest = value;
+      if (value === candidate) sameCount++;
+      else {
+        candidate = value;
+        sameCount = 1;
+      }
+      if (value !== baseline && sameCount >= 2) break;
+    }
+
+    if (!Number.isInteger(latest) || sameCount < 2) {
+      log(channel + ': Twitch-Kontostand konnte nicht stabil bestätigt werden. Es werden keine Punkte gezählt.');
+      return;
+    }
+
     const minutes = s.pendingWatchPointsMinutes || 5;
+    const delta = latest - baseline;
     if (delta > 0) {
-      data.watchHistory.push({
-        t:Date.now(), accountId:s.accountId, ch:channel.toLowerCase(),
-        p:delta, minutes, verified:true, source:'observed-twitch-balance',
-        pointsBefore:baseline, pointsAfter:latest
-      });
-      if (data.watchHistory.length > 50000) data.watchHistory.splice(0, 5000);
-      s.lastObservedChannelPoints = latest;
-      s.lastObservedChannelPointsAt = Date.now();
+      syncObservedChannelBalance(s, latest, 'observed-twitch-balance', minutes);
       s.pendingWatchPointsMinutes = 0;
-      saveData();
-      log('+' + delta.toLocaleString('de-DE') + ' echte Channel Points bei ' + channel +
-        ' im Twitch-Kontostand bestätigt (' + minutes + ' Minuten lokal beobachtete LIVE-Zeit; ' +
-        baseline.toLocaleString('de-DE') + ' → ' + latest.toLocaleString('de-DE') + ').');
-      sendState();
-    } else if (delta < 0) {
-      s.lastObservedChannelPoints = latest;
-      s.lastObservedChannelPointsAt = Date.now();
-      log(channel + ': Twitch-Kontostand ist um ' + Math.abs(delta).toLocaleString('de-DE') +
-        ' gesunken (z. B. durch eine Einlösung). Der Rückgang wird nicht als Verdienst gezählt.');
-      sendState();
+    } else if (delta === 0) {
+      log(channel + ': nach ' + minutes + ' Minuten lokaler LIVE-Zeit keine neue Twitch-Gutschrift sichtbar. Es werden 0 Punkte gezählt.');
     } else {
-      log(channel + ': nach ' + minutes + ' Minuten lokaler LIVE-Zeit noch keine neue Twitch-Gutschrift sichtbar. Es werden 0 Punkte gezählt; die Prüfung folgt beim nächsten 5-Minuten-Block erneut.');
+      syncObservedChannelBalance(s, latest, 'observed-twitch-balance', minutes);
     }
   } finally {
     s.watchPointsBusy = false;
@@ -994,15 +1084,31 @@ async function verifyBonusPointsIncrease(s, pointsBefore) {
   }
 
   let lastReadablePoints = null;
-  const attempts = 6;
+  let stableCandidate = null;
+  let stableCount = 0;
+  const attempts = 7;
   for (let attempt = 1; attempt <= attempts; attempt++) {
-    await sleep(1500);
+    await sleep(1200);
     if (!hasStreamWindow(s)) return false;
     const pointsAfter = await readChannelPointsValue(s);
     if (Number.isInteger(pointsAfter)) {
       lastReadablePoints = pointsAfter;
+      if (pointsAfter === stableCandidate) stableCount++;
+      else {
+        stableCandidate = pointsAfter;
+        stableCount = 1;
+      }
       const delta = pointsAfter - pointsBefore;
-      if (delta >= POINTS) {
+      if (delta > MAX_AUTO_BALANCE_DELTA && stableCount >= 2) {
+        s.lastObservedChannelPoints = pointsAfter;
+        s.lastObservedChannelPointsAt = Date.now();
+        s.pointsBaselineReady = true;
+        log(channel + ': ungewöhnlicher Sprung von +' + delta.toLocaleString('de-DE') +
+          ' nach dem Truhen-Klick. Neuer Ausgangsstand gespeichert; keine Punkte als Gewinn gezählt.');
+        sendState();
+        return false;
+      }
+      if (delta >= POINTS && stableCount >= 2) {
         data.history.push({
           t:Date.now(),
           accountId:s.accountId,
@@ -1025,8 +1131,9 @@ async function verifyBonusPointsIncrease(s, pointsBefore) {
         }
         s.lastObservedChannelPoints = pointsAfter;
         s.lastObservedChannelPointsAt = Date.now();
+        s.pointsBaselineReady = true;
         saveData();
-        log('+' + POINTS + ' Punkte bei ' + channel + ' bestätigt: Punktestand ' +
+        log('+' + POINTS + ' Punkte bei ' + channel + ' stabil bestätigt: ' +
           pointsBefore.toLocaleString('de-DE') + ' → ' + pointsAfter.toLocaleString('de-DE') +
           ' (+' + delta.toLocaleString('de-DE') + ').');
         sendState();
@@ -1035,29 +1142,28 @@ async function verifyBonusPointsIncrease(s, pointsBefore) {
     }
   }
 
-  if (Number.isInteger(lastReadablePoints)) {
-    const delta = lastReadablePoints - pointsBefore;
+  if (Number.isInteger(lastReadablePoints) && stableCount >= 2) {
+    const delta = stableCandidate - pointsBefore;
     if (delta > 0 && delta < POINTS) {
       data.watchHistory.push({
         t:Date.now(), accountId:s.accountId, ch:channel.toLowerCase(),
         p:delta, minutes:0, verified:true, source:'observed-balance-change-after-click',
-        pointsBefore, pointsAfter:lastReadablePoints
+        pointsBefore, pointsAfter:stableCandidate
       });
       if (data.watchHistory.length > 50000) data.watchHistory.splice(0, 5000);
-      s.lastObservedChannelPoints = lastReadablePoints;
+      s.lastObservedChannelPoints = stableCandidate;
       s.lastObservedChannelPointsAt = Date.now();
+      s.pointsBaselineReady = true;
       saveData();
-      log('Twitch-Kontostand bei ' + channel + ' ist tatsächlich um ' + delta +
+      log('Twitch-Kontostand bei ' + channel + ' ist stabil um ' + delta +
         ' gestiegen; das ist keine bestätigte +50-Truhe.');
       sendState();
     }
     log(channel + ': Truhe wurde geklickt, aber Twitch hat innerhalb von ' +
-      Math.round(attempts * 1.5) + ' Sekunden keine Erhöhung um mindestens ' + POINTS +
-      ' Punkte bestätigt (vorher ' + pointsBefore.toLocaleString('de-DE') +
-      ', danach ' + lastReadablePoints.toLocaleString('de-DE') +
-      ', Veränderung ' + (delta >= 0 ? '+' : '') + delta.toLocaleString('de-DE') + '). Nicht als 50 Punkte gezählt.');
+      Math.round(attempts * 1.2) + ' Sekunden keine stabile Erhöhung um mindestens ' + POINTS +
+      ' Punkte bestätigt. Nicht als 50 Punkte gezählt.');
   } else {
-    log(channel + ': Truhe wurde geklickt, aber der neue Punktestand war nicht lesbar. Nicht als 50 Punkte gezählt.');
+    log(channel + ': Truhe wurde geklickt, aber der neue Punktestand war nicht stabil lesbar. Nicht als 50 Punkte gezählt.');
   }
   return false;
 }
@@ -1073,8 +1179,11 @@ async function tick(s) {
     const bonusAvailable = await wc.executeJavaScript(EXISTS_JS);
     if (!bonusAvailable) return;
 
-    // Unmittelbar vor dem Klick einen frischen Twitch-Punktestand als Basis lesen.
-    const pointsBefore = await readChannelPointsValue(s);
+    // Erst einen stabilen Ausgangsstand aufbauen, danach den aktuellen Stand mehrfach lesen.
+    const initialBaseline = await ensureChannelPointsBaseline(s);
+    const pointsBefore = Number.isInteger(initialBaseline)
+      ? await readStableChannelPointsValue(s, { samples:4, consecutive:2, delayMs:700 })
+      : null;
     if (!Number.isInteger(pointsBefore)) {
       if (!s.lastPointsBeforeWarningAt || Date.now() - s.lastPointsBeforeWarningAt > 30000) {
         s.lastPointsBeforeWarningAt = Date.now();
@@ -1558,7 +1667,15 @@ async function openStreamWindow(s, { show = false, startMonitoring = true } = {}
   } catch (error) {
     if (streams.has(s.id)) log('Stream konnte nicht geladen werden: ' + nameFromUrl(s.url) + ' (' + error.message + ')');
   }
-  if (streams.has(s.id) && hasStreamWindow(s)) startGiveawayChatMonitor(s);
+  if (streams.has(s.id) && hasStreamWindow(s)) {
+    startGiveawayChatMonitor(s);
+    void (async () => {
+      await sleep(4500);
+      if (streams.has(s.id) && hasStreamWindow(s) && !s.pointsBaselineReady) {
+        await ensureChannelPointsBaseline(s);
+      }
+    })();
+  }
   if (startMonitoring && streams.has(s.id) && hasStreamWindow(s)) {
     if (!s.paused) startTimer(s);
     startLiveStatusMonitor(s);
@@ -1637,7 +1754,7 @@ function addStreamForAccount(input, paused = false, restored = false, accountId 
     id, accountId, win: null, url, paused, timer: null, busy: false,
     liveStatus: 'checking', lastKnownLiveStatus: null, liveCheckedAt: null, offlineConfirmations: 0, offlineSinceAt: null, offlinePending: false,
     channelPoints: null, channelPointsCheckedAt: null, channelPointsStatus: 'checking', pointsBusy: false,
-    lastObservedChannelPoints:null, lastObservedChannelPointsAt:null, watchPointsBusy:false,
+    lastObservedChannelPoints:null, lastObservedChannelPointsAt:null, pointsBaselineReady:false, pointsBaselineBusy:false, watchPointsBusy:false,
     pendingWatchPointsCheck:false, pendingWatchPointsMinutes:0,
     statusTimer: null, statusStartTimeout: null, statusBusy: false, onPageLoaded: null,
     assistTimer: null, probeBusy: false, watchTimer: null, giveawayTimer:null, giveawayPollBusy:false, watchLastTickAt: null,
