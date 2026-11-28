@@ -368,6 +368,11 @@ EVENTSUB RELIABILITY
 - EventSub stays disconnected while Giveaway monitoring is disabled. Turning
   the monitor off, disconnecting an API account, or quitting the app closes the
   active socket and any socket being replaced during a reconnect.
+- EventSub reads the subscription type from the correct payload field and
+  deduplicates recently delivered message IDs to avoid counting redeliveries.
+- A pending OAuth callback listener is cancelled when the app exits. Only one
+  browser OAuth login can run at a time because the app uses one fixed local
+  callback port.
 - Expiring access tokens are refreshed only after Twitch rejects validation
   with HTTP 401. Network failures and server errors do not rotate refresh tokens.
 
