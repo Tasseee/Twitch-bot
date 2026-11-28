@@ -170,6 +170,77 @@ PERFORMANCE / RESOURCE SAVING
   updating, bring that stream window forward. A real Windows/Twitch measurement
   is still needed to compare CPU/RAM before and after the changes.
 
+
+VERSION 1.8.0 – SMART AUTOMATION AUDIT
+--------------------------------------------------
+
+GIVEAWAY CHAT / AUTOMATIC PARTICIPATION
+- The chat observer tracks both inserted chat rows and text changes in reused
+  Twitch DOM rows. It uses row signatures so one message is not counted twice.
+- The chat editor is searched for repeatedly for up to about seven seconds after
+  Twitch finishes loading, rather than only once immediately after page load.
+- Sending attempts are serialized through one shared queue with a 2.5-second
+  gap between account/channel attempts.
+- The sender first tries Twitch's send button. If that path does not send and the
+  text remains in the editor, it uses an Enter-key fallback after focusing the
+  Twitch window.
+- An empty editor alone is NOT treated as a confirmed chat echo. The participant
+  remains in "sent / echo pending" until the configured account and exact phrase
+  appear in chat. Early echoes arriving while the state is still "sending" are
+  accepted and preserved.
+- A previously confirmed chat echo is not downgraded to failed by a later
+  window/UI error.
+- The queue stops a queued attempt if Giveaway monitoring was disabled before
+  that attempt starts. It does not automatically retry uncertain sends, to avoid
+  duplicate chat messages.
+- Twitch may change chat selectors or send behavior. A live test with the two
+  logged-in accounts is still required.
+
+CHANNEL POINTS / BONUS CHESTS
+- The last confirmed point balance is stored in the existing watchState data,
+  keyed separately by account and channel, and reused after a program restart.
+- For a first-ever baseline, the app waits at least 30 seconds after page load
+  and requires four matching readings before accepting the baseline.
+- Single jumps of 300 points or more are never automatically credited. They
+  update the comparison baseline but are excluded as earnings. The same
+  inclusive threshold is used to invalidate suspicious legacy history records.
+- A bonus chest is only recorded as +50 after repeated post-click readings show
+  an increase of at least 50. Unclear or unusually large changes are not booked.
+- The balance is read from Twitch's visible channel-points UI, not from an
+  official Helix balance endpoint. Twitch's page structure can change.
+- IMPORTANT LIMIT: The 300-point filter deliberately favors avoiding false
+  gains. A delayed initial balance jump smaller than 300 points cannot always
+  be distinguished from a genuine gain by visible-page scraping alone. The
+  first-ever baseline therefore still needs a real Twitch UI test, and no
+  automatic DOM-only method can guarantee perfect classification.
+
+DATA SAFETY
+- If the local JSON file is unreadable or malformed, startup stops with an error
+  instead of continuing with blank defaults and overwriting the user's file.
+- Settings fields unknown to this version are preserved during normalization.
+- Data writes use a temporary file followed by rename to reduce the risk of a
+  partially written JSON file. This is not a substitute for a backup.
+
+SMART AUTOMATION / PERFORMANCE / STATISTICS
+- The dashboard includes an Automation Center showing active streams, open
+  Twitch windows, queued inspections and queued Giveaway sends.
+- The Performance Manager samples Electron application process metrics every
+  10 seconds: CPU usage, working-set memory, process count and renderer count.
+  These values describe the app's Electron processes, not the whole Windows PC.
+- Statistics PRO shows verified point totals for the current month and a
+  seven-day daily points chart. Unverified or invalidated history is excluded.
+- Notification Center displays important events from the local activity log.
+- Native Windows notifications for detected Giveaways and detected wins can
+  be switched on/off in Settings. The existing "bring stream forward" Giveaway
+  option is respected.
+
+TEST STATUS
+- Main source and embedded chat scripts pass static JavaScript syntax checks.
+- Balance-delta simulations cover 0→1,300 (not credited), 0→300 (not credited),
+  unchanged balance (0), 1,300→1,310 (+10), and a redemption decrease (0 earned).
+- No actual Windows/Electron/Twitch login session or live chat send was run in
+  this environment. CPU/RAM figures must be measured on the user's PC.
+
 UI / POINT RANKING
 - The ranking is based on the verified sessionPoints values for Account 1 + Account 2 per channel.
 - Twitch channel balance is still displayed separately and is not used as earned-session ranking.
