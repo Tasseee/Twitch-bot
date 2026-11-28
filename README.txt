@@ -363,6 +363,11 @@ EVENTSUB RELIABILITY
   It closes the old socket only after the new Welcome message arrives.
 - A failed EventSub subscription for one channel no longer blocks attempts for
   later channels. That channel keeps using the Twitch-window DOM fallback.
+- API sending also prepares the matching account's Twitch window so the DOM
+  echo fallback is available even when that account had no stream row open.
+- EventSub stays disconnected while Giveaway monitoring is disabled. Turning
+  the monitor off, disconnecting an API account, or quitting the app closes the
+  active socket and any socket being replaced during a reconnect.
 - Expiring access tokens are refreshed only after Twitch rejects validation
   with HTTP 401. Network failures and server errors do not rotate refresh tokens.
 
