@@ -92,9 +92,9 @@ DATA AND COMPATIBILITY
 - After every bonus-chest click, the app reads the Twitch channel-points balance
   immediately before the click using repeated stable readings and checks the
   new balance up to seven times after every click attempt. The +50
-  claim/statistic is recorded only when Twitch
-  visibly confirms an increase of at least 50 points. If the balance cannot
-  confirm it, the log says so and no 50-point claim is added.
+  claim/statistic is recorded only when two consecutive readings confirm an
+  increase of exactly 50 points. Larger combined changes are treated as
+  ambiguous and are not split into a chest reward plus estimated extra points.
 
 REAL TWITCH POINTS VERIFICATION
 - On the first-ever baseline for an account/channel, the app waits at least
@@ -110,7 +110,8 @@ REAL TWITCH POINTS VERIFICATION
   click if a stable pre-click balance cannot be read.
 - After the click, it checks the balance up to seven times. A 50-point chest is
   counted only after at least two consecutive readings confirm an increase of
-  50 or more.
+  exactly 50. If the observed increase is larger or otherwise ambiguous, the
+  balance is updated as the new baseline but no chest or extra points are booked.
 - After each five minutes of locally observed LIVE time, the app checks the real
   Twitch balance and requires repeated readings to confirm any change.
 - A single balance increase of 300 points or more is never credited
@@ -120,8 +121,10 @@ REAL TWITCH POINTS VERIFICATION
 - On startup, old balance-jump records of 300 points or more from previous versions
   are marked unverified and excluded from totals/rankings. The history entries
   remain in the data file for transparency; unrelated history is not deleted.
-- Smaller confirmed increases are logged as observed balance changes. Redemptions
-  that lower the balance are not counted as points earned.
+- Smaller confirmed balance increases outside a chest-click verification are
+  logged as observed changes. During a chest-click verification, non-exact or
+  combined increases are not assigned to a chest or to watch earnings.
+  Redemptions that lower the balance are not counted as points earned.
 - Old unverified estimates in the previous watch/streak/claim history are
   preserved in the data file but excluded from current totals and rankings.
 - The app's local LIVE-time timer is not Twitch's own watch-time confirmation.
