@@ -2199,7 +2199,7 @@ const HTML = `<!DOCTYPE html>
   </section>
 
   <section class="panel leaderboard-panel">
-    <div class="section-heading"><div><h2 class="section-title">✦ Punkte-Ranking</h2><p class="section-subtitle">Kanäle nach geschätztem Sitzungszuwachs · beide Accounts zusammengerechnet</p></div><span class="section-tag">TOP KANÄLE</span></div>
+    <div class="section-heading"><div><h2 class="section-title">✦ Punkte-Ranking</h2><p class="section-subtitle">Kanäle nach bestätigtem Twitch-Kontostand-Zuwachs · beide Accounts zusammengerechnet</p></div><span class="section-tag">TOP KANÄLE</span></div>
     <div id="leaderboard"><div class="empty-rank">Sobald Punkte gesammelt werden, erscheint hier dein Ranking.</div></div>
   </section>
 
