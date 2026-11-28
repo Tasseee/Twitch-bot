@@ -132,6 +132,46 @@ function loadData() {
     }
     data.watchMultipliers = migrateAccountKeys(d.watchMultipliers);
     data.log = Array.isArray(d.log) ? d.log : [];
+
+    // Frühere Versionen konnten einen kurzfristigen 0→hoher-Kontostand-Sprung
+    // irrtümlich als neue Punkte speichern. Eindeutig unplausible Einträge bleiben
+    // zur Nachvollziehbarkeit in der Datei, werden aber aus Statistiken entfernt.
+    let invalidatedPointRecords = 0;
+    for (const entry of data.history) {
+      const observedDelta = Number(entry && entry.observedDelta);
+      if (entry && entry.verified === true && Number.isFinite(observedDelta) &&
+          observedDelta > MAX_AUTO_BALANCE_DELTA) {
+        entry.verified = false;
+        entry.invalidatedReason = 'Unplausible Kontostand-Erhöhung beim Truhen-Abgleich; aus Punkten ausgeschlossen';
+        invalidatedPointRecords++;
+      }
+    }
+    for (const entry of data.watchHistory) {
+      if (!entry || entry.verified !== true) continue;
+      const before = Number(entry.pointsBefore);
+      const after = Number(entry.pointsAfter);
+      const measuredDelta = Number.isFinite(before) && Number.isFinite(after)
+        ? after - before : Number(entry.p);
+      if (!Number.isFinite(measuredDelta) || measuredDelta <= 0) continue;
+      const minutes = Number(entry.minutes) || 5;
+      const source = String(entry.source || '');
+      const maxPlausibleDelta = source.includes('additional-observed-balance-change')
+        ? MAX_AUTO_BALANCE_DELTA
+        : 450 + Math.max(1, Math.ceil(minutes / 5)) * 80;
+      if (measuredDelta > maxPlausibleDelta) {
+        entry.verified = false;
+        entry.invalidatedReason = 'Unplausibler Kontostand-Sprung aus einer älteren Version; aus Punkten ausgeschlossen';
+        invalidatedPointRecords++;
+      }
+    }
+    if (invalidatedPointRecords > 0) {
+      data.log.push({
+        t:Date.now(),
+        msg:invalidatedPointRecords + ' unplausible alte Punkte-Einträge wurden aus den Statistiken ausgeschlossen. Die Historie bleibt zur Kontrolle erhalten.'
+      });
+      if (data.log.length > 500) data.log.splice(0, data.log.length - 500);
+    }
+
     const savedSettings = d.settings && typeof d.settings === 'object' ? d.settings : {};
     const reloadInterval = Number(savedSettings.reloadIntervalMinutes);
     const bonusInterval = Number(savedSettings.bonusCheckSeconds);
