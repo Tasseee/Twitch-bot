@@ -142,5 +142,17 @@ check('Disconnect closes the active and any replacing EventSub socket', () => {
   assert.match(shutdown, /client\.socket\.close\(\)/);
 });
 
+check('EventSub filters the payload subscription and deduplicates message IDs', () => {
+  assert.match(source, /const subscription = payload\.subscription \|\| \{\}/);
+  assert.match(source, /subscription\.type !== 'channel\.chat\.message'/);
+  assert.match(source, /client\.messageIds\.has\(messageId\)/);
+});
+
+check('Pending OAuth callback servers are cancelled when the app exits', () => {
+  assert.match(source, /twitchOAuthCancelHandlers/);
+  assert.match(source, /cancel = \(\) => finish/);
+  assert.match(source, /for \(const cancel of \[\.\.\.twitchOAuthCancelHandlers\.values\(\)\]\) cancel\(\)/);
+});
+
 console.log('PASS: ' + checks.length + ' static checks');
 for (const name of checks) console.log('  ✓ ' + name);
