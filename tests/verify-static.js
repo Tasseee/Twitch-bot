@@ -65,6 +65,7 @@ for (const name of [
   'CLICK_JS',
   'EXISTS_JS',
   'LIVE_STATUS_JS',
+  'STREAM_PAGE_HEALTH_JS',
   'PAGE_ASSIST_JS'
 ]) {
   check(name + ' parses', () => {
@@ -72,6 +73,26 @@ for (const name of [
     new vm.Script(script, { filename: name + '.js' });
   });
 }
+
+check('Blank Twitch pages are detected by the embedded health probe', () => {
+  const script = extractLiteral('STREAM_PAGE_HEALTH_JS');
+  assert.match(script, /document\.readyState === 'complete'/);
+  assert.match(script, /bodyText\.length >= 12/);
+  assert.match(script, /elementCount <= 6/);
+});
+
+check('Blank or network-error pages pause points and watchtime', () => {
+  assert.match(source, /playerError:true/);
+  assert.match(source, /pageHealthPending \|\| s\.pageProblemActive/);
+  assert.match(source, /function handleStreamPageProblem\(s, kind, detail\)/);
+  assert.match(source, /s\.watchLastTickAt = null/);
+});
+
+check('Automatic blank-page recovery is limited to three reloads per 30 minutes', () => {
+  assert.match(source, /s\.pageRecoveryTimes\.filter\(t => now - t < 30 \* 60 \* 1000\)/);
+  assert.match(source, /s\.pageRecoveryTimes\.length >= 3/);
+  assert.match(source, /wc\.reload\(\)/);
+});
 
 check('Giveaway chat capture reads messages from the Twitch browser DOM', () => {
   assert.match(source, /const CHAT_CAPTURE_JS =/);
