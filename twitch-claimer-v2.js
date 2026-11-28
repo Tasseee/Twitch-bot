@@ -1191,6 +1191,9 @@ async function tick(s) {
       }
       return;
     }
+    // Alle seit der letzten Messung sichtbaren Punkte vor dem Truhen-Klick
+    // sauber verbuchen oder einen unplausiblen Sprung als neue Basis übernehmen.
+    syncObservedChannelBalance(s, pointsBefore, 'observed-balance-before-chest', s.pendingWatchPointsMinutes || 5);
     if (!hasStreamWindow(s) || s.win.webContents.isLoading()) return;
     const clicked = await wc.executeJavaScript(CLICK_JS);
     if (!clicked) {
