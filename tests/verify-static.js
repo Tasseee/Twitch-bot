@@ -79,10 +79,13 @@ check('Blank Twitch pages are detected by the embedded health probe', () => {
   assert.match(script, /document\.readyState === 'complete'/);
   assert.match(script, /bodyText\.length >= 12/);
   assert.match(script, /elementCount <= 6/);
+  assert.match(script, /video\.error/);
+  assert.match(script, /Number\(video\.networkState\) === 3/);
 });
 
 check('Blank or network-error pages pause points and watchtime', () => {
   assert.match(source, /playerError:true/);
+  assert.match(source, /health && health\.playerError/);
   assert.match(source, /pageHealthPending \|\| s\.pageProblemActive/);
   assert.match(source, /function handleStreamPageProblem\(s, kind, detail\)/);
   assert.match(source, /s\.watchLastTickAt = null/);
