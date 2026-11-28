@@ -19,7 +19,6 @@ const INSPECTION_GAP_MS = 1200; // Abstand zwischen DOM-Prüfungen verschiedener
 const PAGE_ASSIST_INTERVAL_MS = 10000; // Hilfspruefungen seltener ausfuehren, um Last zu reduzieren
 const WATCH_TIME_TICK_MS = 10 * 1000; // lokale Live-Watchzeit in 10-Sekunden-Schritten erfassen
 const WATCH_TIME_BLOCK_MS = 5 * 60 * 1000; // normale Kanalpunkte alle 5 Minuten
-const WATCH_TIME_POINTS = 10; // Basiswert ohne Abo-Multiplikator
 const WATCH_STREAK_MIN_SESSION_MS = 10 * 60 * 1000; // Mindest-Watchzeit je beobachtetem Stream
 const WATCH_STREAK_MIN_GAP_MS = 30 * 60 * 1000; // Mindestabstand zwischen beobachteten Streams
 // ===========================
@@ -272,11 +271,6 @@ function getWatchState(s) {
     };
   }
   return data.watchState[key];
-}
-
-function getWatchMultiplier(s) {
-  const value = Number(data.watchMultipliers[channelKeyFromStream(s)] || 1);
-  return [1, 1.2, 1.4, 2].includes(value) ? value : 1;
 }
 
 function startWatchSession(s) {
@@ -1079,7 +1073,13 @@ async function tick(s) {
       }
     }
   } catch { /* Seite lädt noch */ }
-  finally { s.busy = false; }
+  finally {
+    s.busy = false;
+    if (s.pendingWatchPointsCheck && !s.pointsBusy && !s.watchPointsBusy) {
+      s.pendingWatchPointsCheck = false;
+      void verifyObservedWatchPoints(s);
+    }
+  }
 }
 
 // ---------- Giveaway-Überwachung ----------
@@ -2600,11 +2600,11 @@ const HTML = `<!DOCTYPE html>
 
   ipcRenderer.on('state', (_e, st) => {
     $('sTotal').textContent = fmt(st.stats.total);
-    $('sTotalC').textContent = 'Bonus: ' + fmt(st.stats.bonusTotal) + ' · Watch: ' + fmt(st.stats.watchTotal) + ' · Streak: ' + fmt(st.stats.streakTotal);
+    $('sTotalC').textContent = 'Truhen bestätigt: ' + fmt(st.stats.totalClaims) + ' · Balance-Zuwachs beim Zuschauen: ' + fmt(st.stats.watchTotal);
     $('sToday').textContent = fmt(st.stats.today);
-    $('sTodayC').textContent = 'Boni: ' + fmt(st.stats.todayClaims) + ' · geschätzt';
+    $('sTodayC').textContent = 'Twitch-bestätigte Truhen: ' + fmt(st.stats.todayClaims);
     $('sWeek').textContent = fmt(st.stats.week);
-    $('sWeekC').textContent = 'Boni: ' + fmt(st.stats.weekClaims) + ' · geschätzt';
+    $('sWeekC').textContent = 'Twitch-bestätigte Truhen: ' + fmt(st.stats.weekClaims);
     const settings = st.settings || {};
     $('autoReload').checked = !!settings.autoReload;
     $('openBothAccounts').checked = settings.openStreamsInBothAccounts !== false;
@@ -2664,7 +2664,7 @@ const HTML = `<!DOCTYPE html>
         line.append(accountLabel, status, details);
         line.title = 'Getrennte Twitch-Session. Letzter Kanalpunktestand: ' +
           (a.channelPointsCheckedAt ? new Date(a.channelPointsCheckedAt).toLocaleString('de-DE') : 'noch nicht gelesen') +
-          '. Sitzungszuwachs ist eine Schätzung.';
+          '. Sitzungs-Punkte zeigen nur verifizierte Twitch-Kontostand-Änderungen; Live-Zeit wird lokal erfasst.';
         metrics.appendChild(line);
       }
       info.append(metrics);
