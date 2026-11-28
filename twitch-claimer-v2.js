@@ -2334,6 +2334,54 @@ async function notifyGiveawayWinner(round, accountId, announcement) {
     });
   }
 }
+async function ensureGiveawayStreamWindow(channel, accountId) {
+  let target = [...streams.values()].find(stream =>
+    stream.accountId === accountId && nameFromUrl(stream.url).toLowerCase() === String(channel).toLowerCase()
+  );
+  if (!target) {
+    const added = addStreamForAccount('https://www.twitch.tv/' + channel, false, false, accountId);
+    if (!added.ok) throw new Error(added.error || 'Stream konnte nicht angelegt werden.');
+    target = [...streams.values()].find(stream =>
+      stream.accountId === accountId && nameFromUrl(stream.url).toLowerCase() === String(channel).toLowerCase()
+    );
+  }
+  if (!target) throw new Error('Stream-Fenster konnte nicht vorbereitet werden.');
+  if (!hasStreamWindow(target)) {
+    await enqueueStreamOpen(target, { show:false, startMonitoring:true });
+  } else if (target.openQueueEntry && target.openQueueEntry.promise) {
+    await target.openQueueEntry.promise;
+  }
+  if (!hasStreamWindow(target)) throw new Error('Twitch-Fenster ist nicht verfügbar.');
+  const wc = target.win.webContents;
+  if (!wc || wc.isDestroyed()) throw new Error('Twitch-Fenster ist nicht verfügbar.');
+  if (wc.isLoading()) {
+    await new Promise((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => finish(new Error('Twitch-Seite hat innerhalb von 20 Sekunden nicht fertig geladen.')), 20000);
+      const cleanup = () => {
+        clearTimeout(timer);
+        wc.removeListener('did-finish-load', onLoad);
+        wc.removeListener('did-stop-loading', onLoad);
+        wc.removeListener('did-fail-load', onFail);
+      };
+      const finish = error => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (error) reject(error); else resolve();
+      };
+      const onLoad = () => finish();
+      const onFail = (_event, code, description) => {
+        if (code !== -3) finish(new Error('Twitch-Seite konnte nicht geladen werden: ' + description));
+      };
+      wc.once('did-finish-load', onLoad);
+      wc.once('did-stop-loading', onLoad);
+      wc.once('did-fail-load', onFail);
+    });
+  }
+  return target;
+}
+
 async function submitGiveawayEntry(round, account) {
   const accountId = account.id;
   const participant = round.participants[accountId];
@@ -2348,6 +2396,9 @@ async function submitGiveawayEntry(round, account) {
   try {
     let result;
     if (data.twitchApiAuth && data.twitchApiAuth[accountId] && data.twitchApiAuth[accountId].accessTokenEncrypted) {
+      // Eine Stream-Instanz hält den DOM-Echo-Fallback bereit, falls EventSub
+      // für diesen Account/Kanal nicht verfügbar ist.
+      await ensureGiveawayStreamWindow(round.channel, accountId);
       const apiResult = await sendTwitchChatMessageApi(accountId, round.channel, round.keyword);
       result = {ok:true,confirmed:false,method:'twitch-api',messageId:apiResult.messageId};
     } else {
