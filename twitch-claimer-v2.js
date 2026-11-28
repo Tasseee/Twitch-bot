@@ -1,7 +1,7 @@
-// Twitch Claimer 1.6.0 - Nebula Dashboard fuer zwei Accounts
+// Twitch Claimer 1.7.0 - Nebula Dashboard fuer zwei Accounts
 // Start: npx electron twitch-claimer-v2.js
 
-const { app, BrowserWindow, ipcMain, shell, powerSaveBlocker } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, powerSaveBlocker, clipboard } = require('electron');
 const fs = require('fs');
 const path = require('path');
 
@@ -31,13 +31,25 @@ const ACCOUNTS = [
 ];
 const DEFAULT_ACCOUNT_ID = ACCOUNTS[0].id;
 const APP_SESSION_STARTED_AT = Date.now();
+const DEFAULT_GIVEAWAY_SETTINGS = {
+  enabled:false,
+  keywords:'15m, 100m, !join',
+  minChatters:5,
+  chatWindowSeconds:45,
+  accountUsernames:{ 'account-1':'', 'account-2':'' },
+  minecraftIgn:'GameLuchs',
+  messageTemplate:'Ing :{ign} pay mir'
+};
+const GIVEAWAY_CHAT_POLL_MS = 2500;
+const GIVEAWAY_ROUND_TTL_MS = 15 * 60 * 1000;
+const giveawayChatterWindows = new Map();
 let DATA_FILE = null;
 const loginWins = new Map();
 const loginAssistTimers = new Map();
 let selectedAccountId = DEFAULT_ACCOUNT_ID;
 let powerSaveBlockerId = null;
 
-let data = { accounts: ACCOUNTS.map(a => ({ ...a })), selectedAccountId: DEFAULT_ACCOUNT_ID, streams: [], history: [], watchHistory: [], streakHistory: [], watchState: {}, watchMultipliers: {}, log: [], settings: { autoReload: false, openStreamsInBothAccounts: true, reloadIntervalMinutes: 20, bonusCheckSeconds: DEFAULT_CHECK_SECONDS, keepAwake: true } };
+let data = { accounts: ACCOUNTS.map(a => ({ ...a })), selectedAccountId: DEFAULT_ACCOUNT_ID, streams: [], history: [], watchHistory: [], streakHistory: [], watchState: {}, watchMultipliers: {}, giveaways: [], log: [], settings: { autoReload: false, openStreamsInBothAccounts: true, reloadIntervalMinutes: 20, bonusCheckSeconds: DEFAULT_CHECK_SECONDS, keepAwake: true, giveaway: { ...DEFAULT_GIVEAWAY_SETTINGS, accountUsernames: { 'account-1':'', 'account-2':'' } } } };
 const streams = new Map(); // id -> { id, win, url, paused, timer, busy, liveStatus, statusTimer }
 let autoReloadTimer = null;
 let offlineRetryTimer = null;
@@ -50,6 +62,8 @@ let inspectionQueueBusy = false;
 let nextId = 1;
 let mainWin;
 let quitting = false;
+const CHAT_CAPTURE_JS = "(function(){\n  const selector = '[data-a-target=\"chat-line-message\"]';\n  if (!document.body) return [];\n  let state = window.__tcGiveawayChatState;\n  if (!state) {\n    const queue = [];\n    const seen = new WeakSet();\n    const extractRows = node => {\n      if (!node || node.nodeType !== 1) return [];\n      const rows = [];\n      if (node.matches && node.matches(selector)) rows.push(node);\n      if (node.querySelectorAll) rows.push(...node.querySelectorAll(selector));\n      return rows;\n    };\n    const remember = (row, emit) => {\n      if (!row || seen.has(row)) return;\n      seen.add(row);\n      const user = row.querySelector('[data-a-target=\"chat-message-username\"]');\n      const body = row.querySelector('[data-a-target=\"chat-line-message-body\"]');\n      const username = String(user ? (user.innerText || user.textContent) : '').trim().replace(/^@/, '');\n      const message = String(body ? (body.innerText || body.textContent) : '').replace(/\\\\s+/g, ' ').trim();\n      if (emit && username && message) {\n        queue.push({ username, message });\n        if (queue.length > 500) queue.splice(0, queue.length - 500);\n      }\n    };\n    document.querySelectorAll(selector).forEach(row => remember(row, false));\n    const observer = new MutationObserver(records => {\n      for (const record of records) {\n        for (const node of record.addedNodes) {\n          for (const row of extractRows(node)) remember(row, true);\n        }\n      }\n    });\n    observer.observe(document.body, { childList:true, subtree:true });\n    state = { queue, observer };\n    window.__tcGiveawayChatState = state;\n  }\n  return state.queue.splice(0, 150);\n})()";
+const GIVEAWAY_SEND_JS = "(async function(message){\n  const input = document.querySelector('[data-a-target=\"chat-input\"]') ||\n    document.querySelector('[contenteditable=\"true\"][role=\"textbox\"]') ||\n    document.querySelector('[contenteditable=\"true\"]');\n  if (!input) return { ok:false, reason:'Twitch-Chat-Eingabefeld nicht gefunden. Ist dieser Account angemeldet?' };\n  try {\n    input.focus();\n    if (input.isContentEditable) {\n      document.execCommand('selectAll', false, null);\n      document.execCommand('insertText', false, message);\n    } else {\n      const proto = input.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;\n      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;\n      if (setter) setter.call(input, message); else input.value = message;\n    }\n    input.dispatchEvent(new InputEvent('input', { bubbles:true, inputType:'insertText', data:message }));\n    await new Promise(resolve => setTimeout(resolve, 180));\n    const send = document.querySelector('[data-a-target=\"chat-send-button\"]');\n    if (send) {\n      if (send.disabled || send.getAttribute('aria-disabled') === 'true') {\n        return { ok:false, reason:'Twitch-Chat-Senden ist gerade deaktiviert (z. B. Anmeldung, Slow Mode oder Chat-Beschränkung).' };\n      }\n      send.click();\n      return { ok:true, method:'button' };\n    }\n    input.dispatchEvent(new KeyboardEvent('keydown', { key:'Enter', code:'Enter', keyCode:13, which:13, bubbles:true }));\n    return { ok:true, method:'enter' };\n  } catch (error) {\n    return { ok:false, reason:String(error && error.message || error) };\n  }\n})(__MESSAGE__)";
 
 // ---------- Daten speichern / laden ----------
 // Hält Windows während der Laufzeit des Twitch Claimers vom Standby ab.
@@ -116,6 +130,22 @@ function loadData() {
       bonusCheckSeconds: [5, 10, 15].includes(bonusInterval) ? bonusInterval : DEFAULT_CHECK_SECONDS,
       keepAwake: savedSettings.keepAwake !== false
     };
+    const savedGiveaway = savedSettings.giveaway && typeof savedSettings.giveaway === 'object' ? savedSettings.giveaway : {};
+    const savedUsernames = savedGiveaway.accountUsernames && typeof savedGiveaway.accountUsernames === 'object' ? savedGiveaway.accountUsernames : {};
+    const cleanSavedName = name => /^[A-Za-z0-9_]{3,25}$/.test(String(name || '').trim()) ? String(name).trim() : '';
+    data.settings.giveaway = {
+      enabled:!!savedGiveaway.enabled,
+      keywords:String(savedGiveaway.keywords || DEFAULT_GIVEAWAY_SETTINGS.keywords).slice(0, 500),
+      minChatters:Math.max(3, Math.min(50, Math.round(Number(savedGiveaway.minChatters) || 5))),
+      chatWindowSeconds:45,
+      accountUsernames:{
+        'account-1':cleanSavedName(savedUsernames['account-1']),
+        'account-2':cleanSavedName(savedUsernames['account-2'])
+      },
+      minecraftIgn:String(savedGiveaway.minecraftIgn || 'GameLuchs').replace(/[^A-Za-z0-9_]/g, '').slice(0, 16) || 'GameLuchs',
+      messageTemplate:String(savedGiveaway.messageTemplate || 'Ing :{ign} pay mir').slice(0, 180)
+    };
+    data.giveaways = Array.isArray(d.giveaways) ? d.giveaways.slice(0, 30) : [];
 
     // Bestehende Streamlisten aus der bisherigen Version auf beide Accounts
     // spiegeln, sofern der Doppelbetrieb eingeschaltet ist. Bereits vorhandene
@@ -448,6 +478,10 @@ function sendState() {
       bonusCheckSeconds: Number(data.settings.bonusCheckSeconds) || DEFAULT_CHECK_SECONDS,
       keepAwake: data.settings.keepAwake !== false
     },
+    giveaway:{
+      settings:JSON.parse(JSON.stringify(data.settings.giveaway || DEFAULT_GIVEAWAY_SETTINGS)),
+      rounds:(data.giveaways || []).slice(0, 10)
+    },
     accounts: ACCOUNTS.map(a => ({ ...a })),
     selectedAccountId,
     log: data.log.slice(-150).reverse(),
@@ -657,6 +691,7 @@ function stopStreamWindowTimers(s, win) {
   clearTimeout(s.statusStartTimeout); s.statusStartTimeout = null;
   clearInterval(s.assistTimer); s.assistTimer = null;
   clearInterval(s.watchTimer); s.watchTimer = null;
+  clearInterval(s.giveawayTimer); s.giveawayTimer = null;
   s.watchLastTickAt = null;
   if (s.onPageLoaded && win && !win.isDestroyed()) {
     try { win.webContents.removeListener('did-finish-load', s.onPageLoaded); } catch { /* Fenster wird bereits geschlossen */ }
@@ -886,6 +921,282 @@ async function tick(s) {
   finally { s.busy = false; }
 }
 
+// ---------- Giveaway-Überwachung ----------
+function getGiveawayKeywords() {
+  const raw = data.settings.giveaway && data.settings.giveaway.keywords || '';
+  return [...new Set(String(raw).split(',').map(v => v.trim()).filter(Boolean).map(v => v.slice(0, 40)))].slice(0, 20);
+}
+function getGiveawayAccountUsername(accountId) {
+  const names = data.settings.giveaway && data.settings.giveaway.accountUsernames || {};
+  return String(names[accountId] || '').trim();
+}
+function markExpiredGiveaways() {
+  const now = Date.now();
+  let changed = false;
+  for (const round of data.giveaways || []) {
+    if (round.status !== 'won' && round.status !== 'expired' &&
+        now - Number(round.detectedAt || 0) > GIVEAWAY_ROUND_TTL_MS) {
+      round.status = 'expired';
+      changed = true;
+    }
+  }
+  if (changed) {
+    data.giveaways = (data.giveaways || []).slice(0, 30);
+    saveData();
+    sendState();
+  }
+}
+function usernameAppearsExactly(message, username) {
+  const safe = String(username || '').trim();
+  if (!/^[a-z0-9_]{3,25}$/i.test(safe)) return false;
+  return new RegExp('(^|[^a-z0-9_])' + safe + '(?=$|[^a-z0-9_])', 'i').test(String(message || ''));
+}
+function isGiveawayWinAnnouncement(message, username) {
+  if (!usernameAppearsExactly(message, username)) return false;
+  return /\b(gewonnen|gewinner(in)?|hat\s+gewonnen|has\s+won|won|winner|congratulations|congrats|gl[üu]ckwunsch|you\s+won)\b/i.test(String(message || ''));
+}
+function getActiveGiveaway(channel, keyword) {
+  const now = Date.now();
+  return (data.giveaways || []).find(round =>
+    String(round.channel || '').toLowerCase() === channel &&
+    String(round.keyword || '').toLowerCase() === keyword.toLowerCase() &&
+    round.status !== 'expired' && round.status !== 'won' &&
+    now - Number(round.detectedAt || 0) <= GIVEAWAY_ROUND_TTL_MS
+  ) || null;
+}
+async function openWinnerStream(channel, accountId) {
+  let target = [...streams.values()].find(s =>
+    s.accountId === accountId && nameFromUrl(s.url).toLowerCase() === String(channel).toLowerCase()
+  );
+  if (!target) {
+    const added = addStreamForAccount('https://www.twitch.tv/' + channel, false, false, accountId);
+    if (!added.ok) throw new Error(added.error || 'Stream konnte nicht hinzugefügt werden.');
+    target = [...streams.values()].find(s =>
+      s.accountId === accountId && nameFromUrl(s.url).toLowerCase() === String(channel).toLowerCase()
+    );
+  }
+  if (!target) throw new Error('Stream-Eintrag für den Gewinner-Account fehlt.');
+  if (hasStreamWindow(target)) {
+    if (target.win.isMinimized()) target.win.restore();
+    else target.win.show();
+    target.win.focus();
+  } else {
+    target.showAfterOpen = true;
+    await enqueueStreamOpen(target, { show:true, startMonitoring:true });
+  }
+}
+async function notifyGiveawayWinner(round, accountId, announcement) {
+  if (!round || round.winner) return;
+  const username = getGiveawayAccountUsername(accountId);
+  const cfg = data.settings.giveaway || DEFAULT_GIVEAWAY_SETTINGS;
+  const ign = String(cfg.minecraftIgn || 'GameLuchs');
+  const template = String(cfg.messageTemplate || 'Ing :{ign} pay mir');
+  const draftText = template.replace(/\{ign\}/gi, ign).replace(/\{account\}/gi, username);
+  round.winner = { accountId, twitchUsername:username, announcement:String(announcement || '').slice(0, 300), detectedAt:Date.now() };
+  round.status = 'won';
+  round.wonAt = Date.now();
+  const participant = round.participants && round.participants[accountId];
+  if (participant) participant.status = 'winner';
+  saveData();
+  sendState();
+  log('GEWINN ERKANNT: ' + username + ' bei ' + round.channel + ' (' + round.keyword + '). Stream wird mit ' + accountName(accountId) + ' geöffnet.');
+  try {
+    await openWinnerStream(round.channel, accountId);
+  } catch (error) {
+    log('Gewinner-Stream konnte nicht automatisch geöffnet werden: ' + error.message);
+  }
+  if (mainWin && !mainWin.isDestroyed()) {
+    mainWin.show();
+    mainWin.focus();
+    mainWin.webContents.send('giveaway-win', {
+      channel:round.channel, keyword:round.keyword, accountId,
+      accountName:accountName(accountId), twitchUsername:username,
+      minecraftIgn:ign, draftText
+    });
+  }
+}
+async function submitGiveawayEntry(round, account) {
+  const accountId = account.id;
+  const participant = round.participants[accountId];
+  if (!participant || participant.status !== 'sending') return;
+  try {
+    let target = [...streams.values()].find(s =>
+      s.accountId === accountId && nameFromUrl(s.url).toLowerCase() === String(round.channel).toLowerCase()
+    );
+    if (!target) {
+      const added = addStreamForAccount('https://www.twitch.tv/' + round.channel, false, false, accountId);
+      if (!added.ok) throw new Error(added.error || 'Stream konnte nicht angelegt werden.');
+      target = [...streams.values()].find(s =>
+        s.accountId === accountId && nameFromUrl(s.url).toLowerCase() === String(round.channel).toLowerCase()
+      );
+    }
+    if (!target) throw new Error('Stream-Fenster konnte nicht vorbereitet werden.');
+    if (!hasStreamWindow(target)) await enqueueStreamOpen(target, { show:false, startMonitoring:true });
+    if (!hasStreamWindow(target)) throw new Error('Twitch-Fenster ist nicht verfügbar.');
+    const wc = target.win.webContents;
+    if (!wc || wc.isDestroyed() || wc.isLoading()) throw new Error('Twitch-Seite lädt noch.');
+    const result = await wc.executeJavaScript(GIVEAWAY_SEND_JS.replace('__MESSAGE__', JSON.stringify(round.keyword)));
+    if (!result || !result.ok) throw new Error(result && result.reason || 'Twitch hat die Nachricht nicht angenommen.');
+    participant.status = 'sent';
+    participant.sentAt = Date.now();
+    participant.detail = 'Chat-Nachricht abgesendet; Echo wird geprüft';
+    log('Giveaway-Teilnahme bei ' + round.channel + ': ' + account.name + ' hat "' + round.keyword + '" abgesendet.');
+  } catch (error) {
+    participant.status = 'failed';
+    participant.detail = String(error.message || error).slice(0, 180);
+    log('Giveaway-Teilnahme bei ' + round.channel + ' für ' + account.name + ' fehlgeschlagen: ' + participant.detail);
+  }
+  saveData();
+  sendState();
+}
+async function beginGiveawayParticipation(round) {
+  const accountTasks = [];
+  for (const account of ACCOUNTS) {
+    const username = getGiveawayAccountUsername(account.id);
+    round.participants[account.id] = {
+      accountName:account.name,
+      twitchUsername:username,
+      status:username ? 'sending' : 'username_missing',
+      detail:username ? 'Teilnahme wird vorbereitet' : 'Twitch-Name fehlt in den Einstellungen'
+    };
+    if (username) accountTasks.push(account);
+  }
+  round.status = accountTasks.length ? 'participating' : 'needs_setup';
+  saveData();
+  sendState();
+  for (const account of accountTasks) {
+    await submitGiveawayEntry(round, account);
+    await sleep(350);
+  }
+  if (round.status !== 'won') {
+    const anySent = Object.values(round.participants).some(p => p.status === 'sent' || p.status === 'confirmed');
+    round.status = anySent ? 'joined' : 'failed';
+  }
+  saveData();
+  sendState();
+}
+async function handleGiveawayChatMessage(stream, chatMessage) {
+  if (!data.settings.giveaway || !data.settings.giveaway.enabled) return;
+  const channel = nameFromUrl(stream.url).toLowerCase();
+  const chatter = String(chatMessage.username || '').trim().replace(/^@/, '').toLowerCase();
+  const text = String(chatMessage.message || '').replace(/\s+/g, ' ').trim();
+  if (!chatter || !text) return;
+  markExpiredGiveaways();
+
+  // Teilnahme-Echo bestätigen und nur nach vorheriger Teilnahme nach einem Gewinn suchen.
+  for (const round of (data.giveaways || [])) {
+    if (String(round.channel || '').toLowerCase() !== channel || round.status === 'expired') continue;
+    for (const account of ACCOUNTS) {
+      const p = round.participants && round.participants[account.id];
+      const expected = getGiveawayAccountUsername(account.id);
+      if (!p || !expected || !['sent', 'confirmed', 'winner'].includes(p.status)) continue;
+      if (chatter === expected.toLowerCase() && text.toLowerCase() === String(round.keyword).toLowerCase() && p.status === 'sent') {
+        p.status = 'confirmed';
+        p.detail = 'Teilnahme im Twitch-Chat sichtbar bestätigt';
+        saveData();
+        sendState();
+      }
+      if (!round.winner && ['sent', 'confirmed'].includes(p.status) && isGiveawayWinAnnouncement(text, expected)) {
+        await notifyGiveawayWinner(round, account.id, text);
+        return;
+      }
+    }
+  }
+
+  const cfg = data.settings.giveaway;
+  const ownNames = ACCOUNTS.map(a => getGiveawayAccountUsername(a.id).toLowerCase()).filter(Boolean);
+  if (ownNames.includes(chatter)) return;
+  for (const keyword of getGiveawayKeywords()) {
+    if (text.toLowerCase() !== keyword.toLowerCase()) continue;
+    const windowKey = channel + '|' + keyword.toLowerCase();
+    let chatters = giveawayChatterWindows.get(windowKey);
+    if (!chatters) {
+      chatters = new Map();
+      giveawayChatterWindows.set(windowKey, chatters);
+    }
+    const now = Date.now();
+    chatters.set(chatter, now);
+    for (const [name, seenAt] of chatters) {
+      if (now - seenAt > Number(cfg.chatWindowSeconds || 45) * 1000) chatters.delete(name);
+    }
+    const existing = getActiveGiveaway(channel, keyword);
+    if (!existing && chatters.size >= Number(cfg.minChatters || 5)) {
+      const round = {
+        id:String(now) + '-' + Math.random().toString(36).slice(2, 8),
+        channel,
+        keyword,
+        detectedAt:now,
+        chatterCount:chatters.size,
+        status:'detected',
+        participants:{},
+        winner:null
+      };
+      data.giveaways.unshift(round);
+      data.giveaways = data.giveaways.slice(0, 30);
+      saveData();
+      log('Mögliches Giveaway erkannt: ' + channel + ' – "' + keyword + '" von ' + chatters.size + ' verschiedenen Chattern.');
+      sendState();
+      void beginGiveawayParticipation(round);
+    }
+  }
+}
+async function pollGiveawayChat(stream) {
+  if (!stream || !data.settings.giveaway || !data.settings.giveaway.enabled || !hasStreamWindow(stream)) return;
+  const wc = stream.win.webContents;
+  if (!wc || wc.isDestroyed() || wc.isLoading() || stream.giveawayPollBusy) return;
+  stream.giveawayPollBusy = true;
+  try {
+    const messages = await wc.executeJavaScript(CHAT_CAPTURE_JS);
+    if (Array.isArray(messages)) {
+      for (const message of messages) {
+        await handleGiveawayChatMessage(stream, message);
+      }
+    }
+  } catch (error) {
+    if (!stream.giveawayDomWarningAt || Date.now() - stream.giveawayDomWarningAt > 60000) {
+      stream.giveawayDomWarningAt = Date.now();
+      log('Giveaway-Chat bei ' + nameFromUrl(stream.url) + ' konnte gerade nicht gelesen werden: ' + error.message);
+    }
+  } finally {
+    stream.giveawayPollBusy = false;
+  }
+}
+function startGiveawayChatMonitor(stream) {
+  if (!stream) return;
+  clearInterval(stream.giveawayTimer);
+  stream.giveawayTimer = null;
+  if (!data.settings.giveaway || !data.settings.giveaway.enabled || !hasStreamWindow(stream)) return;
+  stream.giveawayTimer = setInterval(() => pollGiveawayChat(stream), GIVEAWAY_CHAT_POLL_MS);
+  pollGiveawayChat(stream);
+}
+function setGiveawaySettings(input) {
+  const value = input && typeof input === 'object' ? input : {};
+  const names = value.accountUsernames && typeof value.accountUsernames === 'object' ? value.accountUsernames : {};
+  const cleanName = name => /^[A-Za-z0-9_]{3,25}$/.test(String(name || '').trim()) ? String(name).trim() : '';
+  const keywords = [...new Set(String(value.keywords || '').split(',').map(v => v.trim()).filter(Boolean))].slice(0, 20);
+  const minChatters = Math.max(3, Math.min(50, Math.round(Number(value.minChatters) || 5)));
+  const ign = String(value.minecraftIgn || 'GameLuchs').trim().replace(/[^A-Za-z0-9_]/g, '').slice(0, 16) || 'GameLuchs';
+  const template = String(value.messageTemplate || 'Ing :{ign} pay mir').replace(/[\r\n]/g, ' ').trim().slice(0, 180) || 'Ing :{ign} pay mir';
+  data.settings.giveaway = {
+    enabled:!!value.enabled,
+    keywords:keywords.join(', '),
+    minChatters,
+    chatWindowSeconds:45,
+    accountUsernames:{
+      'account-1':cleanName(names['account-1']),
+      'account-2':cleanName(names['account-2'])
+    },
+    minecraftIgn:ign,
+    messageTemplate:template
+  };
+  for (const stream of streams.values()) startGiveawayChatMonitor(stream);
+  saveData();
+  log(data.settings.giveaway.enabled
+    ? 'Giveaway-Überwachung eingeschaltet. Teilnahme-Wörter: ' + (keywords.join(', ') || 'keine')
+    : 'Giveaway-Überwachung ausgeschaltet.');
+  sendState();
+}
+
 // ---------- Streams verwalten ----------
 function normalize(input) {
   input = (input || '').trim();
@@ -966,6 +1277,7 @@ async function openStreamWindow(s, { show = false, startMonitoring = true } = {}
   } catch (error) {
     if (streams.has(s.id)) log('Stream konnte nicht geladen werden: ' + nameFromUrl(s.url) + ' (' + error.message + ')');
   }
+  if (streams.has(s.id) && hasStreamWindow(s)) startGiveawayChatMonitor(s);
   if (startMonitoring && streams.has(s.id) && hasStreamWindow(s)) {
     if (!s.paused) startTimer(s);
     startLiveStatusMonitor(s);
@@ -1045,7 +1357,7 @@ function addStreamForAccount(input, paused = false, restored = false, accountId 
     liveStatus: 'checking', lastKnownLiveStatus: null, liveCheckedAt: null, offlineConfirmations: 0, offlineSinceAt: null, offlinePending: false,
     channelPoints: null, channelPointsCheckedAt: null, channelPointsStatus: 'checking', pointsBusy: false,
     statusTimer: null, statusStartTimeout: null, statusBusy: false, onPageLoaded: null,
-    assistTimer: null, probeBusy: false, watchTimer: null, watchLastTickAt: null,
+    assistTimer: null, probeBusy: false, watchTimer: null, giveawayTimer:null, giveawayPollBusy:false, watchLastTickAt: null,
     lastWatchSaveAt: 0, lastWatchUiUpdateAt: 0, inspectionQueued: false, openQueueEntry: null, showAfterOpen: false
   };
   streams.set(id, s);
@@ -1317,6 +1629,7 @@ async function probeOfflineStream(s, { showWhenLive = false } = {}) {
       startWatchTimeTimer(s);
       if (!s.paused) startTimer(s);
       startLiveStatusMonitor(s);
+      startGiveawayChatMonitor(s);
       enqueueInspection(s);
       minimizeStreamToTaskbar(win);
       log(nameFromUrl(s.url) + ' ist wieder LIVE. Stream-Fenster bleibt minimiert.');
@@ -1467,7 +1780,7 @@ function setAutoReload(enabled) {
 
 // ---------- Oberfläche (HTML) ----------
 const HTML = `<!DOCTYPE html>
-<html lang="de"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Twitch Claimer 1.6.0</title>
+<html lang="de"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Twitch Claimer 1.7.0</title>
 <style>
   :root {
     color-scheme: dark;
@@ -1605,6 +1918,29 @@ const HTML = `<!DOCTYPE html>
   .settings-line label { display: flex; align-items: center; gap: 9px; cursor: pointer; }
   input[type="checkbox"] { width: 16px; height: 16px; accent-color: #8b5cf6; }
   .settings-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+
+  .giveaway-panel { padding:17px 18px; margin-bottom:15px; }
+  .giveaway-top { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:12px; }
+  .giveaway-toggle { display:flex; align-items:center; gap:9px; color:#e4e9fa; font-size:12px; font-weight:800; }
+  .giveaway-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px 12px; }
+  .giveaway-field { display:flex; flex-direction:column; gap:5px; color:#aeb8d2; font-size:10px; font-weight:750; }
+  .giveaway-field input { width:100%; min-width:0; }
+  .giveaway-help { margin:10px 0; color:#818daa; font-size:10px; line-height:1.55; }
+  .giveaway-account-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin-top:12px; }
+  .giveaway-account { min-width:0; padding:10px 11px; border:1px solid rgba(153,167,208,.1); border-radius:11px; background:rgba(8,13,25,.54); }
+  .giveaway-account strong { display:block; color:#dce4fa; font-size:11px; }
+  .giveaway-account span { display:block; margin-top:4px; color:#93a0bd; font-size:10px; overflow-wrap:anywhere; }
+  #giveawayHistory { display:grid; gap:5px; margin-top:10px; }
+  .giveaway-history-row { padding:7px 9px; border:1px solid rgba(153,167,208,.08); border-radius:8px; color:#99a5c1; font-size:10px; overflow-wrap:anywhere; }
+  .giveaway-save-row { display:flex; justify-content:flex-end; margin-top:10px; }
+  .win-modal { border-color:rgba(250,204,21,.45); box-shadow:0 25px 90px rgba(0,0,0,.62), 0 0 38px rgba(250,204,21,.12); }
+  .win-title { margin:2px 0 9px; color:#fde68a; font-size:24px; font-weight:950; text-align:center; }
+  .win-details { color:#d7def2; text-align:center; font-size:12px; line-height:1.6; margin-bottom:14px; }
+  .win-message-label { display:block; color:#cbd4ea; font-size:11px; font-weight:750; margin:10px 0 6px; }
+  #winMessage { width:100%; min-height:72px; resize:vertical; padding:10px; border:1px solid rgba(153,167,208,.17); border-radius:10px; outline:none; background:#0e1425; color:var(--text); font:12px/1.5 inherit; }
+  .win-actions { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:8px; margin-top:12px; }
+  @media(max-width:620px){ .giveaway-grid,.giveaway-account-grid { grid-template-columns:1fr; } }
+
   .points-fly { position: fixed; z-index: 50; pointer-events: none; padding: 7px 10px; border: 1px solid rgba(110,231,183,.55); border-radius: 999px; background: linear-gradient(135deg,rgba(16,185,129,.96),rgba(8,145,178,.96)); color: #f0fdfa; font-size: 11px; font-weight: 950; letter-spacing: .2px; box-shadow: 0 7px 25px rgba(16,185,129,.27); white-space: nowrap; }
   .rank-row.gain { border-color: rgba(103,232,249,.55); box-shadow: 0 0 0 1px rgba(103,232,249,.1), 0 0 24px rgba(103,232,249,.08); }
   .rank-row.gain .rank-points { color: #6ee7b7; }
@@ -1652,6 +1988,45 @@ const HTML = `<!DOCTYPE html>
     <div id="leaderboard"><div class="empty-rank">Sobald Punkte gesammelt werden, erscheint hier dein Ranking.</div></div>
   </section>
 
+
+  <section class="panel giveaway-panel">
+    <div class="section-heading">
+      <div><h2 class="section-title">🎁 Giveaway-Monitor</h2><p class="section-subtitle">Chat-Wörter erkennen, Teilnahme je Twitch-Login verfolgen und Gewinne sichtbar melden</p></div>
+      <span class="section-tag" id="giveawayStatus">DEAKTIVIERT</span>
+    </div>
+    <div class="giveaway-top">
+      <label class="giveaway-toggle"><input id="giveawayEnabled" type="checkbox"> Giveaway-Erkennung einschalten</label>
+      <span class="section-subtitle" id="giveawaySummary">Wartet auf Einstellungen</span>
+    </div>
+    <div class="giveaway-grid">
+      <label class="giveaway-field">Teilnahme-Wörter (kommagetrennt)
+        <input id="giveawayKeywords" maxlength="500" value="15m, 100m, !join">
+      </label>
+      <label class="giveaway-field">Mindestanzahl verschiedener Chatter
+        <input id="giveawayMinChatters" type="number" min="3" max="50" value="5">
+      </label>
+      <label class="giveaway-field">Twitch-Name von Account 1
+        <input id="giveawayAccount1" maxlength="25" placeholder="Exakter Twitch-Login">
+      </label>
+      <label class="giveaway-field">Twitch-Name von Account 2
+        <input id="giveawayAccount2" maxlength="25" placeholder="Exakter Twitch-Login">
+      </label>
+      <label class="giveaway-field">Dein Minecraft-IGN
+        <input id="giveawayIgn" maxlength="16" value="GameLuchs">
+      </label>
+      <label class="giveaway-field">Nachrichtenvorlage ({ign} wird ersetzt)
+        <input id="giveawayMessageTemplate" maxlength="180" value="Ing :{ign} pay mir">
+      </label>
+    </div>
+    <p class="giveaway-help">Ein Wort gilt als erkannt, wenn mindestens die eingestellte Zahl verschiedener Chat-Namen es innerhalb von 45 Sekunden exakt schreiben. Danach wird das Wort höchstens einmal je eingestelltem Account abgesendet. Der Twitch-Name muss zur jeweiligen eingeloggten Session passen.</p>
+    <div class="giveaway-account-grid" id="giveawayAccountStatus">
+      <div class="giveaway-account"><strong>Account 1</strong><span>Wartet auf Giveaway</span></div>
+      <div class="giveaway-account"><strong>Account 2</strong><span>Wartet auf Giveaway</span></div>
+    </div>
+    <div id="giveawayHistory"></div>
+    <div class="giveaway-save-row"><button class="btn btn-primary" id="giveawaySave">Giveaway-Einstellungen speichern</button></div>
+  </section>
+
   <section class="panel streams-panel">
     <div class="section-heading stream-head"><div><h2 class="section-title">Deine Streams</h2><p class="section-subtitle">Ein Eintrag pro Kanal · beide Twitch-Logins separat verwaltet</p></div><button class="btn btn-quiet" id="settingsOpen">⚙ Einstellungen</button></div>
     <div class="toolbar">
@@ -1676,6 +2051,20 @@ const HTML = `<!DOCTYPE html>
     <div class="log-actions"><button class="btn btn-quiet" id="clearLog">Protokoll leeren</button><button class="btn btn-quiet" id="openData">Datenordner öffnen</button></div>
     <div class="hint" id="dataFile"></div>
   </section>
+
+
+  <div id="winOverlay" class="modal-backdrop" hidden>
+    <div class="modal win-modal" role="dialog" aria-modal="true" aria-labelledby="winTitle">
+      <h2 class="win-title" id="winTitle">🏆 DU HAST GEWONNEN!</h2>
+      <div class="win-details" id="winDetails"></div>
+      <label class="win-message-label" for="winMessage">Deine Minecraft-Nachricht – selbst senden:</label>
+      <textarea id="winMessage" rows="2"></textarea>
+      <div class="win-actions">
+        <button class="btn btn-quiet" id="closeWin">Schließen</button>
+        <button class="btn btn-primary" id="copyWinMessage">Text kopieren</button>
+      </div>
+    </div>
+  </div>
 
   <div id="settingsOverlay" class="modal-backdrop" hidden>
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
@@ -1748,6 +2137,91 @@ const HTML = `<!DOCTYPE html>
   $('autoReload').onchange = () => ipcRenderer.send('setAutoReload', $('autoReload').checked);
   $('clearLog').onclick = () => ipcRenderer.send('clearLog');
   $('openData').onclick = () => ipcRenderer.send('openData');
+  $('giveawaySave').onclick = () => ipcRenderer.send('setGiveawaySettings', {
+    enabled:$('giveawayEnabled').checked,
+    keywords:$('giveawayKeywords').value,
+    minChatters:$('giveawayMinChatters').value,
+    accountUsernames:{ 'account-1':$('giveawayAccount1').value, 'account-2':$('giveawayAccount2').value },
+    minecraftIgn:$('giveawayIgn').value,
+    messageTemplate:$('giveawayMessageTemplate').value
+  });
+  const winQueue = [];
+  function showNextWin() {
+    if (!winQueue.length) return;
+    const win = winQueue.shift();
+    $('winTitle').textContent = '🏆 DU HAST GEWONNEN! ' + win.keyword;
+    $('winDetails').textContent = 'Kanal: ' + win.channel + ' · Twitch-Account: ' + win.twitchUsername + ' (' + win.accountName + '). Der passende Stream wurde mit diesem Account geöffnet.';
+    $('winMessage').value = win.draftText || ('Ing :' + (win.minecraftIgn || 'GameLuchs') + ' pay mir');
+    $('winOverlay').hidden = false;
+  }
+  ipcRenderer.on('giveaway-win', (_e, win) => {
+    winQueue.push(win || {});
+    if ($('winOverlay').hidden) showNextWin();
+  });
+  $('closeWin').onclick = () => {
+    $('winOverlay').hidden = true;
+    if (winQueue.length) showNextWin();
+  };
+  $('winOverlay').onclick = (e) => {
+    if (e.target === $('winOverlay')) {
+      $('winOverlay').hidden = true;
+      if (winQueue.length) showNextWin();
+    }
+  };
+  $('copyWinMessage').onclick = () => ipcRenderer.send('copyText', $('winMessage').value);
+
+  function renderGiveawayState(giveaway, accounts) {
+    const cfg = giveaway && giveaway.settings || {};
+    const setValue = (id, value) => {
+      const el = $(id);
+      if (document.activeElement !== el) el.value = value == null ? '' : String(value);
+    };
+    $('giveawayEnabled').checked = !!cfg.enabled;
+    setValue('giveawayKeywords', cfg.keywords || '15m, 100m, !join');
+    setValue('giveawayMinChatters', cfg.minChatters || 5);
+    const names = cfg.accountUsernames || {};
+    setValue('giveawayAccount1', names['account-1'] || '');
+    setValue('giveawayAccount2', names['account-2'] || '');
+    setValue('giveawayIgn', cfg.minecraftIgn || 'GameLuchs');
+    setValue('giveawayMessageTemplate', cfg.messageTemplate || 'Ing :{ign} pay mir');
+    const rounds = giveaway && Array.isArray(giveaway.rounds) ? giveaway.rounds : [];
+    const latest = rounds.find(r => r.status !== 'expired') || rounds[0];
+    $('giveawayStatus').textContent = !cfg.enabled ? 'DEAKTIVIERT' : (latest && latest.status === 'won' ? 'GEWINN ERKANNT' : 'ÜBERWACHT');
+    $('giveawaySummary').textContent = !cfg.enabled
+      ? 'Überwachung ist ausgeschaltet'
+      : ('Wörter: ' + (cfg.keywords || 'keine') + ' · Schwelle: ' + (cfg.minChatters || 5) + ' Chatter / 45 Sek.');
+    const statusHost = $('giveawayAccountStatus');
+    statusHost.innerHTML = '';
+    for (const account of (accounts || [])) {
+      const p = latest && latest.participants && latest.participants[account.id];
+      const line = document.createElement('div');
+      line.className = 'giveaway-account';
+      const strong = document.createElement('strong');
+      strong.textContent = account.name + (names[account.id] ? ' · ' + names[account.id] : '');
+      const span = document.createElement('span');
+      const labels = {
+        sending:'Teilnahme wird gesendet…',
+        sent:'Teilnahme gesendet · Chat-Echo wird geprüft',
+        confirmed:'Teilnahme im Chat bestätigt',
+        winner:'Gewinner erkannt',
+        failed:'Teilnahme fehlgeschlagen',
+        username_missing:'Twitch-Name fehlt in den Einstellungen'
+      };
+      span.textContent = p ? (labels[p.status] || p.detail || p.status) : (latest ? 'Bei dieser Runde noch nicht teilgenommen' : (cfg.enabled ? 'Wartet auf Giveaway' : 'Überwachung aus'));
+      if (p && p.detail && p.status === 'failed') span.textContent += ' – ' + p.detail;
+      line.append(strong, span);
+      statusHost.appendChild(line);
+    }
+    const history = $('giveawayHistory');
+    history.innerHTML = '';
+    for (const round of rounds.slice(0, 5)) {
+      const row = document.createElement('div');
+      row.className = 'giveaway-history-row';
+      const winner = round.winner ? ' · Gewinn: ' + round.winner.twitchUsername : '';
+      row.textContent = new Date(round.detectedAt).toLocaleTimeString('de-DE') + ' · ' + round.channel + ' · "' + round.keyword + '" · ' + (round.chatterCount || 0) + ' Chatter' + winner;
+      history.appendChild(row);
+    }
+  }
 
   function btn(text, cls, fn) {
     const b = document.createElement('button');
@@ -1850,6 +2324,7 @@ const HTML = `<!DOCTYPE html>
       : 'Einzelbetrieb ist aktiv: Neue Kanäle werden nur dem oben ausgewählten Account zugeordnet.';
     if (st.selectedAccountId && $('accountSelect').value !== st.selectedAccountId) $('accountSelect').value = st.selectedAccountId;
     $('dataFile').textContent = 'Daten gespeichert in: ' + st.dataFile;
+    renderGiveawayState(st.giveaway, st.accounts);
 
     const pointGains = [];
     for (const stream of (st.streams || [])) {
@@ -2009,6 +2484,10 @@ app.whenReady().then(() => {
     saveData();
     shell.showItemInFolder(DATA_FILE);
   });
+  ipcMain.on('copyText', (_e, text) => {
+    try { clipboard.writeText(String(text || '')); } catch (error) { log('Text konnte nicht kopiert werden: ' + error.message); }
+  });
+  ipcMain.on('setGiveawaySettings', (_e, settings) => setGiveawaySettings(settings));
   ipcMain.on('login', (_e, accountId) => openLoginWindow(accountId));
   ipcMain.on('setActiveAccount', (_e, accountId) => {
     if (!ACCOUNTS.some(a => a.id === accountId)) return;
@@ -2022,7 +2501,7 @@ app.whenReady().then(() => {
     height: 940,
     minWidth: 960,
     minHeight: 700,
-    title: 'Twitch Claimer 1.6.0 · Nebula Dashboard',
+    title: 'Twitch Claimer 1.7.0 · Nebula Dashboard',
     show: false,
     webPreferences: { nodeIntegration: true, contextIsolation: false }
   });
