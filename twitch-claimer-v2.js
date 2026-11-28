@@ -400,10 +400,19 @@ function getWatchState(s) {
       currentSessionQualified: false,
       sessionStreakEligible: false,
       streakCount: 0,
-      lastQualifiedEndAt: null
+      lastQualifiedEndAt: null,
+      lastObservedChannelPoints: null,
+      lastObservedChannelPointsAt: null
     };
   }
   return data.watchState[key];
+}
+
+function persistChannelPointsBaseline(s, points) {
+  if (!s || !Number.isInteger(points) || points < 0) return;
+  const state = getWatchState(s);
+  state.lastObservedChannelPoints = points;
+  state.lastObservedChannelPointsAt = Date.now();
 }
 
 function startWatchSession(s) {
@@ -1094,6 +1103,15 @@ async function ensureChannelPointsBaseline(s) {
   if (s.pointsBaselineReady && Number.isInteger(s.lastObservedChannelPoints)) {
     return s.lastObservedChannelPoints;
   }
+  // Den letzten bestätigten Kontostand aus der vorhandenen lokalen Watch-State-Datei
+  // wiederherstellen. So beginnt ein späterer Programmstart nicht erneut bei 0.
+  const savedBalance = getWatchState(s).lastObservedChannelPoints;
+  if (Number.isInteger(savedBalance) && savedBalance >= 0) {
+    s.lastObservedChannelPoints = savedBalance;
+    s.lastObservedChannelPointsAt = Number(getWatchState(s).lastObservedChannelPointsAt) || null;
+    s.pointsBaselineReady = true;
+    return savedBalance;
+  }
   if (s.pointsBaselineBusy) {
     for (let attempt = 0; attempt < 40 && s.pointsBaselineBusy; attempt++) await sleep(200);
     if (s.pointsBaselineReady && Number.isInteger(s.lastObservedChannelPoints)) {
@@ -1115,6 +1133,8 @@ async function ensureChannelPointsBaseline(s) {
     s.lastObservedChannelPoints = initial;
     s.lastObservedChannelPointsAt = Date.now();
     s.pointsBaselineReady = true;
+    persistChannelPointsBaseline(s, initial);
+    saveData();
     log(nameFromUrl(s.url) + ': stabiler Ausgangsstand von ' + initial.toLocaleString('de-DE') +
       ' Kanalpunkten gespeichert. Bereits vorhandene Punkte werden nicht als neu gezählt.');
     return initial;
@@ -1134,6 +1154,7 @@ function syncObservedChannelBalance(s, current, source, minutes = 5) {
     s.lastObservedChannelPoints = current;
     s.lastObservedChannelPointsAt = Date.now();
     s.pointsBaselineReady = true;
+    persistChannelPointsBaseline(s, current);
     log(channel + ': Ausgangsstand von ' + current.toLocaleString('de-DE') +
       ' Kanalpunkten übernommen; vorhandene Punkte werden nicht gutgeschrieben.');
     return 0;
@@ -1145,6 +1166,7 @@ function syncObservedChannelBalance(s, current, source, minutes = 5) {
     // auf den bereits vorhandenen Kontostand darf auch nach Stunden nicht zählen.
     s.lastObservedChannelPoints = current;
     s.lastObservedChannelPointsAt = Date.now();
+    persistChannelPointsBaseline(s, current);
     if (delta >= MAX_AUTO_BALANCE_DELTA) {
       log(channel + ': ungewöhnlicher Kontostand-Sprung von +' + delta.toLocaleString('de-DE') +
         ' erkannt. Als neuer Ausgangsstand übernommen, aber NICHT als neue Punkte gezählt.');
@@ -1275,6 +1297,8 @@ async function verifyBonusPointsIncrease(s, pointsBefore) {
         s.lastObservedChannelPoints = pointsAfter;
         s.lastObservedChannelPointsAt = Date.now();
         s.pointsBaselineReady = true;
+        persistChannelPointsBaseline(s, pointsAfter);
+        saveData();
         log(channel + ': ungewöhnlicher Sprung von +' + delta.toLocaleString('de-DE') +
           ' nach dem Truhen-Klick. Neuer Ausgangsstand gespeichert; keine Punkte als Gewinn gezählt.');
         sendState();
@@ -1304,6 +1328,7 @@ async function verifyBonusPointsIncrease(s, pointsBefore) {
         s.lastObservedChannelPoints = pointsAfter;
         s.lastObservedChannelPointsAt = Date.now();
         s.pointsBaselineReady = true;
+        persistChannelPointsBaseline(s, pointsAfter);
         saveData();
         log('+' + POINTS + ' Punkte bei ' + channel + ' stabil bestätigt: ' +
           pointsBefore.toLocaleString('de-DE') + ' → ' + pointsAfter.toLocaleString('de-DE') +
@@ -1326,6 +1351,7 @@ async function verifyBonusPointsIncrease(s, pointsBefore) {
       s.lastObservedChannelPoints = stableCandidate;
       s.lastObservedChannelPointsAt = Date.now();
       s.pointsBaselineReady = true;
+      persistChannelPointsBaseline(s, stableCandidate);
       saveData();
       log('Twitch-Kontostand bei ' + channel + ' ist stabil um ' + delta +
         ' gestiegen; das ist keine bestätigte +50-Truhe.');
