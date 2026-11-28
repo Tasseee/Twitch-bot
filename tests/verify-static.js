@@ -134,7 +134,7 @@ check('Blank or network-error pages pause points and watchtime', () => {
 });
 
 check('Automatic blank-page recovery is limited to three reloads per 30 minutes', () => {
-  assert.match(source, /s\.pageRecoveryTimes\.filter\(t => now - t < 30 \* 60 \* 1000\)/);
+  assert.match(source, /\(s\.pageRecoveryTimes \|\| \[\]\)\.filter\(t => now - t < 30 \* 60 \* 1000\)/);
   assert.match(source, /s\.pageRecoveryTimes\.length >= 3/);
   assert.match(source, /wc\.reload\(\)/);
 });
