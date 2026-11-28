@@ -3823,7 +3823,7 @@ const HTML = `<!DOCTYPE html>
   }
 
   $('miniGameCanvas').addEventListener('pointermove',event=>{
-    if(miniGameOverlay.hidden || !miniGameState)return;
+    if($('miniGameOverlay').hidden || !miniGameState)return;
     if(event.pointerType==='mouse'||event.buttons>0||event.pointerType==='touch')moveMiniGamePaddle(event.clientX);
   });
   $('miniGameCanvas').addEventListener('pointerdown',event=>{
