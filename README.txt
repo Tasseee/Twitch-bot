@@ -1,0 +1,87 @@
+TWITCH CLAIMER 1.6.0 - NEBULA DASHBOARD
+==================================================
+
+WHAT CHANGED IN 1.6.0
+- Each Twitch channel appears only ONCE in the main list.
+- Account 1 and Account 2 have separate status, channel-point balance and session estimates on that row.
+- The Show button opens both account windows for that channel.
+- Start/Pause and Remove operate on both accounts for that channel.
+- Stream windows are opened one after another, with a short gap after each page loads.
+- Live-status and channel-point inspections are serialized through one queue to reduce CPU/network spikes.
+- Offline checks use multiple Twitch page markers and still require five confirmations over at least two minutes.
+- Offline probes are run sequentially, not by three simultaneous workers.
+- When either account confirms a channel is OFFLINE (five confirmations over at least two minutes), both account windows for that channel close together. The status for both account rows is set to OFFLINE.
+- A confirmed LIVE status detected by either account is immediately synchronized to both account rows. If the partner window had been closed, it is opened again through the serialized open queue.
+- LIVE badges are green and OFFLINE badges are red, with checking/unknown shown in their own colors. The main UI now uses a modern dark violet/cyan dashboard design.
+- New channels are opened in BOTH accounts by default.
+- Each account has its own persistent Electron session and Twitch cookies.
+- When dual-account mode is enabled, existing saved channels are synchronized
+  to the other account on startup.
+- If a channel already exists on one account, adding it creates only the
+  missing account entry instead of making a duplicate.
+- A settings window is available from the main screen.
+- Session points are ranked by channel in the top-8 leaderboard, with account 1 and account 2 values shown separately.
+- Newly detected session-point gains animate from the channel card into the leaderboard.
+- System respects reduced-motion preferences when available.
+
+SETTINGS
+- Open new streams in both accounts (enabled by default).
+- Sign in to Account 1 and Account 2 separately.
+- Enable or disable automatic page reload and choose 15, 20, 30, or 60 minutes.
+  Only confirmed OFFLINE pages are reloaded; LIVE pages are skipped.
+- Choose the bonus-check interval: 5, 10, or 15 seconds.
+- Choose whether the PC should be kept awake while the Claimer is running.
+
+FIRST START
+1. Extract this ZIP into a folder.
+2. Install Node.js LTS from https://nodejs.org/ if it is not installed.
+   During setup, enable the option to add Node.js to PATH.
+3. Close old command windows after installation.
+4. Double-click START-TWITCH-CLAIMER.bat.
+5. The first start downloads Electron using npm/npx; an internet connection
+   is required for this download.
+6. Open Settings and sign in to Account 1 and Account 2 separately.
+7. Leave "Neue Streams in beiden Accounts oeffnen" enabled.
+8. Enter a Twitch channel and click Add. One channel row should appear.
+   Under it, Account 1 and Account 2 are shown on separate lines.
+
+IMPORTANT ABOUT THE TWO LOGINS
+- Account 1 uses the compatibility session "persist:twitch".
+- Account 2 uses the separate session "persist:twitch-account-2".
+- Sign in to each account in its own login window. Do not assume one login
+  automatically signs in the other account.
+- In dual-account mode, the account dropdown is only used when dual-account
+  mode is switched off.
+
+DATA AND COMPATIBILITY
+- Existing Account 1 cookies are preserved.
+- Existing saved channels are copied to Account 2 when dual-account mode is on.
+- Existing history/statistics remain associated with the account recorded in
+  the data file; the program does not rewrite historical points.
+- Stream list, settings and statistics are saved in the Electron userData
+  folder as twitch-claimer-data.json.
+
+OTHER BEHAVIOUR
+- Stream windows are kept minimized/in the taskbar after opening.
+- Account statistics and local watch-time estimates are separated.
+- Ads and uncertain player states are not treated as confirmed OFFLINE states.
+- One account confirming OFFLINE closes the same channel tab in the other account too. A single OFFLINE signal is not enough; five checks spanning at least two minutes are still required.
+- When either account positively detects LIVE, the status is synchronized to the other account and a missing partner window is reopened.
+- LIVE pages are not reloaded by the automatic reload feature.
+- The displayed watch/streak point totals are estimates, not Twitch's official
+  account balance. Twitch controls whether it credits watch time and points.
+
+TROUBLESHOOTING
+- If Windows reports that node, npm, or npx cannot be found, reinstall Node.js
+  LTS with Add to PATH enabled, then close and reopen the command window.
+- If only one account window opens, open Settings and check that dual-account
+  mode is enabled. Confirm that you signed in separately to both accounts.
+- If a channel status is shown as unknown, Twitch may be showing a loading, ad,
+  or player-error state; unknown is intentionally not treated as offline.
+- If a Twitch page appears logged out, use the login button for that account.
+
+
+UI / POINT RANKING
+- The ranking is based on the locally estimated sessionPoints values for Account 1 + Account 2 per channel.
+- Twitch channel balance is still displayed separately and is not used as earned-session ranking.
+- Floating point animations trigger only when the app detects a positive session-point increase after initial state load.

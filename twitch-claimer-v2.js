@@ -1,0 +1,2090 @@
+// Twitch Claimer 1.6.0 - Nebula Dashboard fuer zwei Accounts
+// Start: npx electron twitch-claimer-v2.js
+
+const { app, BrowserWindow, ipcMain, shell, powerSaveBlocker } = require('electron');
+const fs = require('fs');
+const path = require('path');
+
+// ====== EINSTELLUNGEN ======
+const POINTS = 50;        // Punkte pro abgeholter Truhe (für die Statistik)
+const DEFAULT_CHECK_SECONDS = 5; // Standardintervall fuer Bonus-Pruefung
+const LIVE_STATUS_INTERVAL_MS = 30 * 1000; // Live-Status alle 30 Sekunden in einer globalen Warteschlange prüfen
+const LIVE_STATUS_INITIAL_DELAY_MS = 8000; // Twitch-Oberfläche nach dem Laden rendern lassen
+const OFFLINE_CONFIRMATIONS_REQUIRED = 5; // Fünf aufeinanderfolgende Offline-Signale erforderlich
+const OFFLINE_CONFIRMATION_MIN_SPAN_MS = 2 * 60 * 1000; // Signale müssen mindestens 2 Minuten umfassen
+const OFFLINE_RECHECK_INTERVAL_MS = 5 * 60 * 1000; // Offline-Kanäle alle 5 Minuten erneut prüfen
+const OFFLINE_PROBE_WAIT_MS = 10000; // Zeit für Twitch, den Player-Status zu rendern
+const STREAM_OPEN_GAP_MS = 2200; // Abstand zwischen zwei neu geöffneten Twitch-Fenstern
+const INSPECTION_GAP_MS = 1200; // Abstand zwischen DOM-Prüfungen verschiedener Streams
+const PAGE_ASSIST_INTERVAL_MS = 10000; // Hilfspruefungen seltener ausfuehren, um Last zu reduzieren
+const WATCH_TIME_TICK_MS = 10 * 1000; // lokale Live-Watchzeit in 10-Sekunden-Schritten erfassen
+const WATCH_TIME_BLOCK_MS = 5 * 60 * 1000; // normale Kanalpunkte alle 5 Minuten
+const WATCH_TIME_POINTS = 10; // Basiswert ohne Abo-Multiplikator
+const WATCH_STREAK_MIN_SESSION_MS = 10 * 60 * 1000; // Mindest-Watchzeit je beobachtetem Stream
+const WATCH_STREAK_MIN_GAP_MS = 30 * 60 * 1000; // Mindestabstand zwischen beobachteten Streams
+// ===========================
+
+// Jeder Account bekommt eine eigene persistente Electron-Session (eigene Twitch-Cookies).
+const ACCOUNTS = [
+  { id: 'account-1', name: 'Account 1' },
+  { id: 'account-2', name: 'Account 2' }
+];
+const DEFAULT_ACCOUNT_ID = ACCOUNTS[0].id;
+const APP_SESSION_STARTED_AT = Date.now();
+let DATA_FILE = null;
+const loginWins = new Map();
+const loginAssistTimers = new Map();
+let selectedAccountId = DEFAULT_ACCOUNT_ID;
+let powerSaveBlockerId = null;
+
+let data = { accounts: ACCOUNTS.map(a => ({ ...a })), selectedAccountId: DEFAULT_ACCOUNT_ID, streams: [], history: [], watchHistory: [], streakHistory: [], watchState: {}, watchMultipliers: {}, log: [], settings: { autoReload: false, openStreamsInBothAccounts: true, reloadIntervalMinutes: 20, bonusCheckSeconds: DEFAULT_CHECK_SECONDS, keepAwake: true } };
+const streams = new Map(); // id -> { id, win, url, paused, timer, busy, liveStatus, statusTimer }
+let autoReloadTimer = null;
+let offlineRetryTimer = null;
+let offlineRetryBusy = false;
+let showOnlyLiveWindows = false;
+const streamOpenQueue = [];
+let streamOpenQueueBusy = false;
+const inspectionQueue = [];
+let inspectionQueueBusy = false;
+let nextId = 1;
+let mainWin;
+let quitting = false;
+
+// ---------- Daten speichern / laden ----------
+// Hält Windows während der Laufzeit des Twitch Claimers vom Standby ab.
+// Der Bildschirm darf weiterhin normal ausgehen. Es werden keine Windows-
+// Energieplaneinstellungen verändert; beim Beenden wird der Blocker freigegeben.
+function startKeepAwake() {
+  try {
+    if (powerSaveBlockerId !== null && powerSaveBlocker.isStarted(powerSaveBlockerId)) {
+      return true;
+    }
+    powerSaveBlockerId = powerSaveBlocker.start('prevent-app-suspension');
+    return powerSaveBlocker.isStarted(powerSaveBlockerId);
+  } catch (error) {
+    powerSaveBlockerId = null;
+    console.error('Standby-Schutz konnte nicht aktiviert werden:', error.message);
+    return false;
+  }
+}
+
+function stopKeepAwake() {
+  if (powerSaveBlockerId === null) return;
+  try {
+    if (powerSaveBlocker.isStarted(powerSaveBlockerId)) {
+      powerSaveBlocker.stop(powerSaveBlockerId);
+    }
+  } catch (error) {
+    console.error('Standby-Schutz konnte nicht freigegeben werden:', error.message);
+  } finally {
+    powerSaveBlockerId = null;
+  }
+}
+
+function loadData() {
+  try {
+    const d = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+    data.accounts = ACCOUNTS.map(a => ({ ...a }));
+    selectedAccountId = ACCOUNTS.some(a => a.id === d.selectedAccountId) ? d.selectedAccountId : DEFAULT_ACCOUNT_ID;
+    data.selectedAccountId = selectedAccountId;
+    data.streams = (Array.isArray(d.streams) ? d.streams : []).map(item => ({
+      ...item, accountId: ACCOUNTS.some(a => a.id === item.accountId) ? item.accountId : DEFAULT_ACCOUNT_ID
+    }));
+    data.history = Array.isArray(d.history) ? d.history : [];
+    data.watchHistory = Array.isArray(d.watchHistory) ? d.watchHistory : [];
+    data.streakHistory = Array.isArray(d.streakHistory) ? d.streakHistory : [];
+    for (const entry of [...data.history, ...data.watchHistory, ...data.streakHistory]) {
+      if (!ACCOUNTS.some(a => a.id === entry.accountId)) entry.accountId = DEFAULT_ACCOUNT_ID;
+    }
+    const migrateAccountKeys = (source) => Object.fromEntries(
+      Object.entries(source && typeof source === 'object' ? source : {}).map(([key, value]) => [
+        key.includes(':') ? key : DEFAULT_ACCOUNT_ID + ':' + key, value
+      ])
+    );
+    data.watchState = migrateAccountKeys(d.watchState);
+    data.watchMultipliers = migrateAccountKeys(d.watchMultipliers);
+    data.log = Array.isArray(d.log) ? d.log : [];
+    const savedSettings = d.settings && typeof d.settings === 'object' ? d.settings : {};
+    const reloadInterval = Number(savedSettings.reloadIntervalMinutes);
+    const bonusInterval = Number(savedSettings.bonusCheckSeconds);
+    data.settings = {
+      autoReload: !!savedSettings.autoReload,
+      // Standardmaessig werden neue Kanaele fuer beide Accounts angelegt.
+      openStreamsInBothAccounts: savedSettings.openStreamsInBothAccounts !== false,
+      reloadIntervalMinutes: [15, 20, 30, 60].includes(reloadInterval) ? reloadInterval : 20,
+      bonusCheckSeconds: [5, 10, 15].includes(bonusInterval) ? bonusInterval : DEFAULT_CHECK_SECONDS,
+      keepAwake: savedSettings.keepAwake !== false
+    };
+
+    // Bestehende Streamlisten aus der bisherigen Version auf beide Accounts
+    // spiegeln, sofern der Doppelbetrieb eingeschaltet ist. Bereits vorhandene
+    // Account-Eintraege bleiben erhalten und werden nicht doppelt angelegt.
+    if (data.settings.openStreamsInBothAccounts) {
+      const existing = new Set(data.streams.map(item =>
+        String(item.accountId) + ':' + nameFromUrl(item.url || '').toLowerCase()
+      ));
+      const originalStreams = data.streams.slice();
+      for (const item of originalStreams) {
+        const channel = nameFromUrl(item.url || '').toLowerCase();
+        if (!channel) continue;
+        for (const account of ACCOUNTS) {
+          const key = account.id + ':' + channel;
+          if (!existing.has(key)) {
+            data.streams.push({ ...item, accountId: account.id });
+            existing.add(key);
+          }
+        }
+      }
+    }
+  } catch { /* erste Benutzung */ }
+}
+
+function saveData() {
+  if (!DATA_FILE) return;
+  try {
+    // Stream-Einträge bleiben gespeichert, auch wenn ein Offline-Fenster geschlossen wurde.
+    data.accounts = ACCOUNTS.map(a => ({ ...a }));
+    data.selectedAccountId = selectedAccountId;
+    data.streams = [...streams.values()].map(s => ({ url: s.url, paused: !!s.paused, accountId: s.accountId }));
+    fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
+    fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2), 'utf8');
+  } catch (e) {
+    console.error('Speichern fehlgeschlagen:', e.message);
+  }
+}
+
+// ---------- Statistik ----------
+function stats() {
+  const now = new Date();
+  const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const daysSinceMonday = (now.getDay() + 6) % 7;
+  const startWeek = new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysSinceMonday).getTime();
+  const r = {
+    total: 0, today: 0, week: 0,
+    totalClaims: 0, todayClaims: 0, weekClaims: 0,
+    bonusTotal: 0, watchTotal: 0, streakTotal: 0
+  };
+  const add = (entries, kind) => {
+    for (const h of entries || []) {
+      const p = Number.isFinite(h.p) ? h.p : 0;
+      r.total += p;
+      if (h.t >= startWeek) r.week += p;
+      if (h.t >= startToday) r.today += p;
+      if (kind === 'bonus') {
+        r.bonusTotal += p;
+        r.totalClaims++;
+        if (h.t >= startWeek) r.weekClaims++;
+        if (h.t >= startToday) r.todayClaims++;
+      } else if (kind === 'watch') r.watchTotal += p;
+      else if (kind === 'streak') r.streakTotal += p;
+    }
+  };
+  add(data.history, 'bonus');
+  add(data.watchHistory, 'watch');
+  add(data.streakHistory, 'streak');
+  return r;
+}
+
+// ---------- Protokoll ----------
+function log(msg) {
+  data.log.push({ t: Date.now(), msg });
+  if (data.log.length > 500) data.log.splice(0, data.log.length - 500);
+  saveData();
+  sendState();
+}
+
+function nameFromUrl(url) {
+  try { return new URL(url).pathname.split('/')[1] || url; } catch { return url; }
+}
+
+function accountName(accountId) {
+  return ACCOUNTS.find(a => a.id === accountId)?.name || 'Account 1';
+}
+function getBonusCheckIntervalMs() {
+  const seconds = Number(data.settings.bonusCheckSeconds) || DEFAULT_CHECK_SECONDS;
+  return seconds * 1000;
+}
+function getReloadIntervalMs() {
+  const minutes = Number(data.settings.reloadIntervalMinutes) || 20;
+  return minutes * 60 * 1000;
+}
+function getAccountPartition(accountId) {
+  // Account 1 übernimmt die bisherige Session-ID, damit das vorhandene Login
+  // und dessen Cookies weiterverwendet werden. Account 2 bleibt getrennt.
+  return accountId === 'account-2' ? 'persist:twitch-account-2' : 'persist:twitch';
+}
+function statsChannelKey(accountId, channelName) {
+  const safeId = ACCOUNTS.some(a => a.id === accountId) ? accountId : DEFAULT_ACCOUNT_ID;
+  return safeId + ':' + String(channelName || '').toLowerCase();
+}
+function channelKeyFromStream(s) {
+  return statsChannelKey(s.accountId, nameFromUrl(s.url));
+}
+
+function getWatchState(s) {
+  const key = channelKeyFromStream(s);
+  if (!data.watchState[key]) {
+    data.watchState[key] = {
+      totalWatchMs: 0,
+      currentSessionStartedAt: null,
+      currentSessionWatchMs: 0,
+      currentSessionCreditedBlocks: 0,
+      currentSessionQualified: false,
+      sessionStreakEligible: false,
+      streakCount: 0,
+      lastQualifiedEndAt: null
+    };
+  }
+  return data.watchState[key];
+}
+
+function getWatchMultiplier(s) {
+  const value = Number(data.watchMultipliers[channelKeyFromStream(s)] || 1);
+  return [1, 1.2, 1.4, 2].includes(value) ? value : 1;
+}
+
+function startWatchSession(s) {
+  const state = getWatchState(s);
+  const now = Date.now();
+  if (!state.currentSessionStartedAt) {
+    state.currentSessionStartedAt = now;
+    state.currentSessionWatchMs = 0;
+    state.currentSessionCreditedBlocks = 0;
+    state.currentSessionQualified = false;
+    state.sessionStreakEligible = !!(
+      state.streakCount > 0 && state.lastQualifiedEndAt &&
+      now - state.lastQualifiedEndAt >= WATCH_STREAK_MIN_GAP_MS
+    );
+    saveData();
+  }
+  s.watchLastTickAt = now;
+}
+
+function recordWatchTime(s) {
+  if (!s) return;
+  const state = getWatchState(s);
+  if (s.liveStatus !== 'live' || s.offlinePending || !hasStreamWindow(s)) {
+    s.watchLastTickAt = null;
+    return;
+  }
+  const wc = s.win.webContents;
+  if (!wc || wc.isDestroyed() || wc.isLoading()) {
+    s.watchLastTickAt = null;
+    return;
+  }
+  if (!state.currentSessionStartedAt) startWatchSession(s);
+
+  const now = Date.now();
+  if (!s.watchLastTickAt) {
+    s.watchLastTickAt = now;
+    return;
+  }
+  const elapsed = now - s.watchLastTickAt;
+  s.watchLastTickAt = now;
+  // Große Verzögerungen (z. B. PC-Aufwachen) nicht als Watchzeit zählen.
+  const delta = Math.min(Math.max(elapsed, 0), WATCH_TIME_TICK_MS * 3);
+  if (!delta) return;
+
+  state.totalWatchMs += delta;
+  state.currentSessionWatchMs += delta;
+  const blocks = Math.floor(state.currentSessionWatchMs / WATCH_TIME_BLOCK_MS);
+  let addedWatchBlock = false;
+  while (state.currentSessionCreditedBlocks < blocks) {
+    state.currentSessionCreditedBlocks++;
+    const multiplier = getWatchMultiplier(s);
+    const points = Math.round(WATCH_TIME_POINTS * multiplier);
+    data.watchHistory.push({ t: now, accountId: s.accountId, ch: nameFromUrl(s.url).toLowerCase(), p: points, minutes: 5, multiplier });
+    if (data.watchHistory.length > 50000) data.watchHistory.splice(0, 5000);
+    addedWatchBlock = true;
+    log('+' + points + ' geschätzte Watch-Punkte bei ' + nameFromUrl(s.url) + ' (5 Minuten beobachtete LIVE-Zeit, ' + multiplier.toFixed(1) + 'x).');
+  }
+
+  let qualifiedNow = false;
+  if (!state.currentSessionQualified && state.currentSessionWatchMs >= WATCH_STREAK_MIN_SESSION_MS) {
+    state.currentSessionQualified = true;
+    if (state.sessionStreakEligible && state.streakCount > 0) {
+      state.streakCount = Math.min(5, state.streakCount + 1);
+    } else {
+      state.streakCount = 1;
+    }
+    qualifiedNow = true;
+
+    const rewardByStreak = { 2: 300, 3: 350, 4: 400, 5: 450 };
+    const reward = rewardByStreak[state.streakCount] || 0;
+    if (reward > 0) {
+      data.streakHistory.push({ t: now, accountId: s.accountId, ch: nameFromUrl(s.url).toLowerCase(), p: reward, streak: state.streakCount });
+      if (data.streakHistory.length > 10000) data.streakHistory.splice(0, 1000);
+      log('Mögliche Watch-Streak ' + state.streakCount + ' bei ' + nameFromUrl(s.url) + ': +' + reward + ' Punkte geschätzt. Bitte Twitch-Anzeige/Kontostand prüfen.');
+    } else {
+      log('10 Minuten beobachtete LIVE-Zeit bei ' + nameFromUrl(s.url) + ' erreicht. Mögliche erste Watch-Streak-Sitzung erfasst.');
+    }
+  }
+
+  if (now - (s.lastWatchSaveAt || 0) >= 60000 || addedWatchBlock || qualifiedNow) {
+    s.lastWatchSaveAt = now;
+    saveData();
+  }
+  if (now - (s.lastWatchUiUpdateAt || 0) >= 30000 || addedWatchBlock || qualifiedNow) {
+    s.lastWatchUiUpdateAt = now;
+    sendState();
+  }
+}
+
+function finishWatchSession(s) {
+  const state = getWatchState(s);
+  if (!state.currentSessionStartedAt) return;
+  const endedAt = Date.now();
+  if (state.currentSessionQualified) {
+    state.lastQualifiedEndAt = endedAt;
+  } else {
+    // Eine beobachtete LIVE-Sitzung unter 10 Minuten zählt nicht als
+    // qualifizierte Sitzung für die lokal geschätzte Watch-Streak.
+    state.streakCount = 0;
+    state.lastQualifiedEndAt = endedAt;
+  }
+  state.currentSessionStartedAt = null;
+  state.currentSessionWatchMs = 0;
+  state.currentSessionCreditedBlocks = 0;
+  state.currentSessionQualified = false;
+  state.sessionStreakEligible = false;
+  s.watchLastTickAt = null;
+  saveData();
+  sendState();
+}
+
+function startWatchTimeTimer(s) {
+  clearInterval(s.watchTimer);
+  s.watchTimer = setInterval(() => recordWatchTime(s), WATCH_TIME_TICK_MS);
+}
+
+function sendState() {
+  if (!mainWin || mainWin.isDestroyed()) return;
+  const perChannel = {};
+  const ensureChannel = (key) => perChannel[key] || (perChannel[key] = {
+    claims: 0, points: 0, watchPoints: 0, streakPoints: 0,
+    sessionPoints: 0, sessionBonusPoints: 0, sessionWatchPoints: 0, sessionStreakPoints: 0
+  });
+
+  for (const h of data.history || []) {
+    const pc = ensureChannel(statsChannelKey(h.accountId, h.ch));
+    const points = Number.isFinite(h.p) ? h.p : 0;
+    pc.claims++;
+    pc.points += points;
+    if (Number(h.t) >= APP_SESSION_STARTED_AT) {
+      pc.sessionPoints += points;
+      pc.sessionBonusPoints += points;
+    }
+  }
+  for (const h of data.watchHistory || []) {
+    const pc = ensureChannel(statsChannelKey(h.accountId, h.ch));
+    const points = Number.isFinite(h.p) ? h.p : 0;
+    pc.watchPoints += points;
+    if (Number(h.t) >= APP_SESSION_STARTED_AT) {
+      pc.sessionPoints += points;
+      pc.sessionWatchPoints += points;
+    }
+  }
+  for (const h of data.streakHistory || []) {
+    const pc = ensureChannel(statsChannelKey(h.accountId, h.ch));
+    const points = Number.isFinite(h.p) ? h.p : 0;
+    pc.streakPoints += points;
+    if (Number(h.t) >= APP_SESSION_STARTED_AT) {
+      pc.sessionPoints += points;
+      pc.sessionStreakPoints += points;
+    }
+  }
+
+  // Intern bleiben zwei Datensätze (ein Datensatz je Login) erhalten.
+  // In der Oberfläche wird daraus aber genau eine Karte pro Kanal.
+  const grouped = new Map();
+  for (const stream of streams.values()) {
+    const name = nameFromUrl(stream.url);
+    const channelKey = name.toLowerCase();
+    let group = grouped.get(channelKey);
+    if (!group) {
+      group = { id: stream.id, name, accounts: {}, paused: true, hasWindow: false };
+      grouped.set(channelKey, group);
+    }
+    const statsKey = statsChannelKey(stream.accountId, name);
+    const pc = perChannel[statsKey] || {
+      sessionPoints: 0, sessionBonusPoints: 0, sessionWatchPoints: 0, sessionStreakPoints: 0
+    };
+    group.accounts[stream.accountId] = {
+      id: stream.id,
+      accountName: accountName(stream.accountId),
+      paused: !!stream.paused,
+      hasWindow: hasStreamWindow(stream),
+      liveStatus: stream.liveStatus || 'checking',
+      liveCheckedAt: stream.liveCheckedAt || null,
+      channelPoints: Number.isInteger(stream.channelPoints) ? stream.channelPoints : null,
+      channelPointsCheckedAt: stream.channelPointsCheckedAt || null,
+      channelPointsStatus: stream.channelPointsStatus || 'checking',
+      sessionPoints: pc.sessionPoints,
+      sessionBonusPoints: pc.sessionBonusPoints,
+      sessionWatchPoints: pc.sessionWatchPoints,
+      sessionStreakPoints: pc.sessionStreakPoints
+    };
+  }
+
+  const channelRows = [...grouped.values()].map(group => {
+    const accountRows = Object.values(group.accounts);
+    group.paused = accountRows.length > 0 && accountRows.every(a => a.paused);
+    group.hasWindow = accountRows.some(a => a.hasWindow);
+    if (accountRows.some(a => a.liveStatus === 'live')) group.liveStatus = 'live';
+    else if (accountRows.length && accountRows.every(a => a.liveStatus === 'offline')) group.liveStatus = 'offline';
+    else if (accountRows.some(a => a.liveStatus === 'checking')) group.liveStatus = 'checking';
+    else group.liveStatus = 'unknown';
+    return group;
+  });
+
+  mainWin.webContents.send('state', {
+    streams: channelRows,
+    stats: stats(),
+    settings: {
+      autoReload: !!data.settings.autoReload,
+      openStreamsInBothAccounts: data.settings.openStreamsInBothAccounts !== false,
+      reloadIntervalMinutes: Number(data.settings.reloadIntervalMinutes) || 20,
+      bonusCheckSeconds: Number(data.settings.bonusCheckSeconds) || DEFAULT_CHECK_SECONDS,
+      keepAwake: data.settings.keepAwake !== false
+    },
+    accounts: ACCOUNTS.map(a => ({ ...a })),
+    selectedAccountId,
+    log: data.log.slice(-150).reverse(),
+    dataFile: DATA_FILE
+  });
+}
+
+// ---------- Bonus-Truhe ----------
+const CLICK_JS = `(function(){
+  const i = document.querySelector('.claimable-bonus__icon');
+  const b = i ? i.closest('button') : document.querySelector('button[aria-label*="Bonus"]');
+  if (b) { b.click(); return true; }
+  return false;
+})()`;
+
+const EXISTS_JS = `!!(document.querySelector('.claimable-bonus__icon') || document.querySelector('button[aria-label*="Bonus"]'))`;
+
+// Twitch-Kanalstatus mit Werbeschutz und wiederholter Offline-Bestaetigung erkennen.
+const LIVE_STATUS_JS = `(function(){
+  const visible = (el) => {
+    if (!el) return false;
+    const rect = el.getBoundingClientRect();
+    const style = window.getComputedStyle(el);
+    return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
+  };
+
+  // Werbung, Ladeanzeigen und Captcha-/Fehlerzustände dürfen nie als OFFLINE gelten.
+  const player = document.querySelector('[data-a-target="video-player"]') ||
+    document.querySelector('.video-player') || document.querySelector('.persistent-player');
+  const playerText = player ? (player.innerText || player.textContent || '').slice(0, 2500) : '';
+  const adMarkers = document.querySelector(
+    '[data-a-target="video-ad-label"], [data-a-target="video-ad-countdown"], ' +
+    '[data-a-target="video-ad-overlay"], [data-a-target="video-ad-annotation"], ' +
+    '.video-ad-overlay, .player-ad-overlay'
+  );
+  const adText = /(\\bwerbung\\b|\\banzeige\\b|advertisement|commercial break|\\bad\\s+\\d+\\s+of\\s+\\d+)/i.test(playerText);
+  const loadingInPlayer = /(wird geladen|\\bloading\\b|versuche erneut|retrying)/i.test(playerText);
+  const networkError = /(netzwerkfehler|network error|wiedergabefehler|playback error)/i.test(playerText);
+  if (adMarkers || adText) return { status: 'unknown', ad: true, reason: 'Werbeunterbrechung im Player' };
+  if (networkError) return { status: 'unknown', reason: 'Player meldet einen Netzwerk- oder Wiedergabefehler' };
+
+  // Der Live-Header ist ein positives Signal. Twitch rendert ihn meist einige Sekunden nach dem Seitenaufruf.
+  const streamTitle = document.querySelector('[data-a-target="stream-title"]');
+  const viewers = document.querySelector('[data-a-target="animated-channel-viewers-count"]');
+  const uptime = document.querySelector('.live-time');
+  if (streamTitle && viewers && uptime && (uptime.innerText || uptime.textContent || '').trim()) {
+    return { status: 'live', reason: 'Twitch-Live-Anzeige' };
+  }
+
+  // Twitchs Offline-Markierung hat je nach Seitenvariante mehrere bekannte Selektoren.
+  const offlineMarkers = Array.from(document.querySelectorAll(
+    '.channel-root__player--offline, [data-test-selector="offline-channel-video"], ' +
+    '[data-a-target="offline-channel-main"], [data-a-target="offline-channel-video"]'
+  )).filter(visible);
+  const statusNodes = Array.from(document.querySelectorAll(
+    '.channel-status-info, [data-a-target="channel-status-info"], ' +
+    '[data-test-selector="channel-status-info"], .channel-info-content'
+  )).filter(visible);
+  const statusText = statusNodes.map(el => (el.innerText || el.textContent || '').trim()).join(' ');
+  const markerText = offlineMarkers.map(el => (el.innerText || el.textContent || '').trim()).join(' ');
+  const hasOfflineText = /(^|\\s)OFFLINE(\\s|$)|\\bis offline\\b|\\bist offline\\b/i.test(statusText + ' ' + markerText);
+  if (offlineMarkers.length > 0) {
+    return { status: 'offline', reason: 'Twitch-Offline-Markierung' };
+  }
+  if (hasOfflineText && statusNodes.length > 0) {
+    return { status: 'offline', reason: 'Twitch-Offline-Status im Kanalbereich' };
+  }
+  if (loadingInPlayer) return { status: 'unknown', reason: 'Player lädt noch' };
+  return { status: 'unknown', reason: 'Keine eindeutige Twitch-Live- oder Offline-Markierung gefunden' };
+})()`;
+
+// Liest den persoenlichen Channel-Points-Kontostand aus Twitches sichtbarer Chat-Leiste.
+// Twitch bietet hierfuer keine offizielle Helix-API fuer den Zuschauer-Kontostand.
+const CHANNEL_POINTS_JS = `(function(){
+  const roots = Array.from(document.querySelectorAll(
+    '.community-points-summary, [data-test-selector="community-points-summary"]'
+  ));
+  if (!roots.length) return { ok: false, reason: 'Channel-Points-Leiste nicht gefunden' };
+
+  function parseBalance(text) {
+    if (!text) return null;
+    const match = String(text).match(/(?:^|[^\\d])([\\d\\s.,]+)\\s*([KMB])?(?![A-Za-z])/i);
+    if (!match) return null;
+    let token = match[1].trim().replace(/\\s/g, '');
+    const suffix = (match[2] || '').toUpperCase();
+    if (!token) return null;
+    let value;
+    if (suffix) {
+      token = token.replace(',', '.');
+      value = parseFloat(token);
+      value *= suffix === 'K' ? 1e3 : suffix === 'M' ? 1e6 : 1e9;
+    } else {
+      // Ganze Punkte; Dezimalpunkte/-kommas werden als Tausendertrennzeichen behandelt.
+      value = Number(token.replace(/[.,]/g, ''));
+    }
+    return Number.isFinite(value) && value >= 0 ? Math.round(value) : null;
+  }
+
+  for (const root of roots) {
+    const candidates = [];
+    const add = (value, source) => {
+      if (typeof value === 'string' && value.trim()) candidates.push({ text: value.trim(), source });
+    };
+
+    // Prioritaet: Twitch-Tooltip/Label, dann Button-Beschriftungen, zuletzt Summary-Text.
+    for (const el of root.querySelectorAll('[data-a-target="tw-tooltip-label"], [role="tooltip"]')) {
+      add(el.innerText || el.textContent, 'tooltip');
+    }
+    for (const el of root.querySelectorAll('button, [role="button"]')) {
+      add(el.getAttribute('aria-label'), 'aria-label');
+      add(el.getAttribute('title'), 'title');
+      add(el.innerText || el.textContent, 'button');
+    }
+    add(root.getAttribute('aria-label'), 'summary-aria-label');
+    add(root.getAttribute('title'), 'summary-title');
+    add(root.innerText || root.textContent, 'summary');
+
+    for (const candidate of candidates) {
+      const points = parseBalance(candidate.text);
+      if (points !== null) return { ok: true, points, source: candidate.source };
+    }
+  }
+  return { ok: false, reason: 'Punktestand in der Chat-Leiste noch nicht sichtbar' };
+})()`;
+
+// Erkennt ausschließlich den Cookie-Dialog und den beschriebenen Player-Wiederholungslink.
+// Es wird bewusst nur "Ablehnen" angeklickt, niemals "Zustimmen".
+const PAGE_ASSIST_JS = `(function(){
+  const norm = (v) => String(v || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+  const visible = (el) => {
+    if (!el) return false;
+    const r = el.getBoundingClientRect();
+    const st = window.getComputedStyle(el);
+    return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none';
+  };
+  const controls = Array.from(document.querySelectorAll('button, a, [role="button"]'));
+
+  // Cookie-Banner: Buttontext muss genau "Ablehnen" oder "Alle ablehnen" sein
+  // und der umgebende Dialog muss erkennbar Cookie-/Datenschutztext enthalten.
+  for (const el of controls) {
+    if (!visible(el)) continue;
+    const label = norm(el.innerText || el.textContent || el.getAttribute('aria-label') || '');
+    if (label !== 'ablehnen' && label !== 'alle ablehnen') continue;
+    let parent = el;
+    let cookieContext = false;
+    for (let i = 0; parent && i < 10; i++, parent = parent.parentElement) {
+      const context = norm((parent.innerText || parent.textContent || '').slice(0, 7000));
+      if (/(cookies?|werbeanzeigen|personalisierte inhalte|datenschutz|cookie-einstellungen|consent)/i.test(context)) {
+        cookieContext = true;
+        break;
+      }
+    }
+    if (cookieContext) {
+      el.click();
+      return { action: 'cookie-rejected' };
+    }
+  }
+
+  // Twitch-Player-Wiederherstellung: nur klicken, wenn zugleich ein
+  // Netzwerkfehler sichtbar ist und der Button/Link eindeutig zum Neuladen auffordert.
+  const bodyText = norm(document.body ? document.body.innerText : '');
+  const hasNetworkError = /(ein netzwerkfehler ist aufgetreten|netzwerkfehler|network error)/i.test(bodyText);
+  if (hasNetworkError && Date.now() - (window.__tcLastPlayerRetry || 0) > 15000) {
+    for (const el of controls) {
+      if (!visible(el)) continue;
+      const label = norm(el.innerText || el.textContent || el.getAttribute('aria-label') || el.getAttribute('title') || '');
+      const explicitRetry = ((/hier klicken|klicke hier/i.test(label)) && /(player|video|wiedergabe)/i.test(label) && /(erneut|neu laden|reload)/i.test(label))
+        || (/(player|video|wiedergabe).{0,90}(erneut|noch einmal|neu).{0,50}(laden|starten|reload)/i.test(label));
+      if (explicitRetry) {
+        window.__tcLastPlayerRetry = Date.now();
+        el.click();
+        return { action: 'player-retry' };
+      }
+    }
+  }
+  return { action: null };
+})()`;
+
+function startPageAssistant(win, label) {
+  let busy = false;
+  return setInterval(async () => {
+    if (busy || !win || win.isDestroyed()) return;
+    const wc = win.webContents;
+    if (!wc || wc.isDestroyed() || wc.isLoading()) return;
+    busy = true;
+    try {
+      const result = await wc.executeJavaScript(PAGE_ASSIST_JS);
+      if (result && result.action === 'cookie-rejected') {
+        log('Cookie-Auswahl bei ' + label + ': Ablehnen wurde angeklickt.');
+      } else if (result && result.action === 'player-retry') {
+        log('Player bei ' + label + ': Twitch-Wiederholungslink wurde angeklickt.');
+      }
+    } catch { /* Twitch navigiert oder rendert gerade */ }
+    finally { busy = false; }
+  }, PAGE_ASSIST_INTERVAL_MS);
+}
+
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+function hasStreamWindow(s) {
+  return !!(s && s.win && !s.win.isDestroyed());
+}
+
+function stopStreamWindowTimers(s, win) {
+  clearInterval(s.timer); s.timer = null;
+  clearInterval(s.statusTimer); s.statusTimer = null;
+  clearTimeout(s.statusStartTimeout); s.statusStartTimeout = null;
+  clearInterval(s.assistTimer); s.assistTimer = null;
+  clearInterval(s.watchTimer); s.watchTimer = null;
+  s.watchLastTickAt = null;
+  if (s.onPageLoaded && win && !win.isDestroyed()) {
+    try { win.webContents.removeListener('did-finish-load', s.onPageLoaded); } catch { /* Fenster wird bereits geschlossen */ }
+  }
+  s.onPageLoaded = null;
+}
+
+function destroyStreamWindow(s) {
+  if (!s || !hasStreamWindow(s)) {
+    if (s) s.win = null;
+    return;
+  }
+  const win = s.win;
+  // Vor destroy() auf null setzen, damit der normale Schließen-Handler es nicht versteckt.
+  s.win = null;
+  stopStreamWindowTimers(s, win);
+  try { win.destroy(); } catch { /* Fenster bereits geschlossen */ }
+  saveData();
+  sendState();
+}
+
+function enqueueInspection(s) {
+  if (!s || s.inspectionQueued || !hasStreamWindow(s) || quitting) return;
+  s.inspectionQueued = true;
+  inspectionQueue.push(s);
+  processInspectionQueue();
+}
+
+async function processInspectionQueue() {
+  if (inspectionQueueBusy || quitting) return;
+  inspectionQueueBusy = true;
+  try {
+    while (inspectionQueue.length && !quitting) {
+      const s = inspectionQueue.shift();
+      if (!s || !streams.has(s.id) || !hasStreamWindow(s)) {
+        if (s) s.inspectionQueued = false;
+        continue;
+      }
+      try {
+        await checkLiveStatus(s);
+        await readChannelPoints(s);
+      } catch (error) {
+        log('Prüfung bei ' + nameFromUrl(s.url) + ' fehlgeschlagen: ' + error.message);
+      } finally {
+        s.inspectionQueued = false;
+      }
+      await sleep(INSPECTION_GAP_MS);
+    }
+  } finally {
+    inspectionQueueBusy = false;
+    if (inspectionQueue.length && !quitting) processInspectionQueue();
+  }
+}
+
+async function checkLiveStatus(s) {
+  if (!s || s.statusBusy || !hasStreamWindow(s)) return;
+  const win = s.win;
+  const wc = win.webContents;
+  if (!wc || wc.isDestroyed() || wc.isLoading()) return;
+
+  s.statusBusy = true;
+  try {
+    const result = await wc.executeJavaScript(LIVE_STATUS_JS);
+    // Das Partnerfenster kann waehrend der asynchronen Pruefung wegen eines
+    // bestaetigten OFFLINE-Status geschlossen worden sein. Dann kein LIVE mehr setzen.
+    if (!hasStreamWindow(s) || s.win !== win) return;
+    const nextStatus = result && ['live', 'offline', 'unknown'].includes(result.status)
+      ? result.status : 'unknown';
+    const previousStatus = s.liveStatus;
+    s.liveCheckedAt = Date.now();
+
+    // Während einer erkannten Werbung bleibt ein zuvor bestätigter LIVE-Kanal LIVE.
+    // Werbung darf weder Offline-Zähler erhöhen noch das Watchtime-Tracking beenden.
+    if (result && result.ad) {
+      s.offlineConfirmations = 0;
+      s.offlineSinceAt = null;
+      s.offlinePending = false;
+      s.liveStatus = s.lastKnownLiveStatus === 'live' ? 'live' : 'unknown';
+      if (s.liveStatus === 'live') {
+        s.watchLastTickAt = Date.now();
+        if (showOnlyLiveWindows && hasStreamWindow(s) && !win.isVisible()) minimizeStreamToTaskbar(win);
+      } else s.watchLastTickAt = null;
+      sendState();
+      return;
+    }
+
+    if (nextStatus === 'live') {
+      s.offlineConfirmations = 0;
+      s.offlineSinceAt = null;
+      s.offlinePending = false;
+      s.liveStatus = 'live';
+      s.lastKnownLiveStatus = 'live';
+      syncChannelLiveStatus(s);
+      if (previousStatus !== 'live') {
+        log(nameFromUrl(s.url) + ' ist LIVE. Watchzeit-Tracking gestartet/fortgesetzt.');
+      }
+      s.watchLastTickAt = Date.now();
+      if (showOnlyLiveWindows && hasStreamWindow(s) && !win.isVisible()) minimizeStreamToTaskbar(win);
+      sendState();
+      return;
+    }
+
+    if (nextStatus === 'offline') {
+      // Den letzten Zeitraum noch zählen, solange der letzte bestätigte Zustand LIVE war.
+      if ((s.offlineConfirmations || 0) === 0) {
+        s.offlineSinceAt = Date.now();
+        if (s.lastKnownLiveStatus === 'live') recordWatchTime(s);
+      }
+      s.offlineConfirmations = (s.offlineConfirmations || 0) + 1;
+      s.offlinePending = true;
+      // Einen zuvor LIVE bestätigten Kanal nicht ausblenden, bevor OFFLINE sicher ist.
+      s.liveStatus = s.lastKnownLiveStatus === 'live' ? 'live' : 'unknown';
+      s.watchLastTickAt = null;
+
+      const offlineSpan = Date.now() - (s.offlineSinceAt || Date.now());
+      if (s.offlineConfirmations < OFFLINE_CONFIRMATIONS_REQUIRED || offlineSpan < OFFLINE_CONFIRMATION_MIN_SPAN_MS) {
+        if (s.offlineConfirmations === 1) {
+          log(nameFromUrl(s.url) + ': einmalige OFFLINE-Anzeige erkannt (' + s.offlineConfirmations + '/' + OFFLINE_CONFIRMATIONS_REQUIRED + '). Fenster bleibt offen; Werbung/Player-Wechsel wird ausgeschlossen.');
+        }
+        sendState();
+        return;
+      }
+
+      s.liveStatus = 'offline';
+      s.offlinePending = false;
+      s.lastKnownLiveStatus = 'offline';
+      if (getWatchState(s).currentSessionStartedAt) finishWatchSession(s);
+      closeChannelWindowsWhenOffline(s,
+        'bei ' + accountName(s.accountId) + ' nach ' + OFFLINE_CONFIRMATIONS_REQUIRED + ' aufeinanderfolgenden Pruefungen als OFFLINE bestaetigt');
+      return;
+    }
+
+    // Unbekannter Zustand (z. B. Player-Ladephase) unterbricht die Offline-Serie.
+    // Ein unbekannter Zustand ist ausdrücklich KEIN Grund, ein Stream-Fenster zu schließen.
+    s.offlineConfirmations = 0;
+    s.offlineSinceAt = null;
+    s.offlinePending = false;
+    s.liveStatus = s.lastKnownLiveStatus === 'live' ? 'live' : 'unknown';
+    s.watchLastTickAt = s.liveStatus === 'live' ? Date.now() : null;
+    if (s.liveStatus === 'live' && showOnlyLiveWindows && hasStreamWindow(s) && !win.isVisible()) minimizeStreamToTaskbar(win);
+    sendState();
+  } catch {
+    // Bei Navigation, Ladeproblemen oder Twitch-Änderungen nicht fälschlich OFFLINE melden.
+    s.offlineConfirmations = 0;
+    s.offlineSinceAt = null;
+    s.offlinePending = false;
+    if (s.liveStatus !== (s.lastKnownLiveStatus === 'live' ? 'live' : 'unknown')) {
+      s.liveStatus = s.lastKnownLiveStatus === 'live' ? 'live' : 'unknown';
+      s.watchLastTickAt = s.liveStatus === 'live' ? Date.now() : null;
+      sendState();
+    }
+  } finally {
+    s.statusBusy = false;
+  }
+}
+
+async function readChannelPoints(s) {
+  if (!s || s.pointsBusy || !s.win || s.win.isDestroyed()) return;
+  const wc = s.win.webContents;
+  if (!wc || wc.isDestroyed() || wc.isLoading()) return;
+
+  s.pointsBusy = true;
+  try {
+    const result = await wc.executeJavaScript(CHANNEL_POINTS_JS);
+    s.channelPointsCheckedAt = Date.now();
+    if (result && result.ok && Number.isInteger(result.points) && result.points >= 0) {
+      const previous = s.channelPoints;
+      s.channelPoints = result.points;
+      s.channelPointsStatus = 'ok';
+      if (previous !== result.points) {
+        log('Kanal-Punktestand bei ' + nameFromUrl(s.url) + ': ' + result.points.toLocaleString('de-DE') + ' Punkte.');
+      } else {
+        sendState();
+      }
+    } else {
+      s.channelPointsStatus = 'unavailable';
+      sendState();
+    }
+  } catch {
+    s.channelPointsStatus = 'unavailable';
+    sendState();
+  } finally {
+    s.pointsBusy = false;
+  }
+}
+
+function startLiveStatusMonitor(s) {
+  if (!hasStreamWindow(s)) return;
+  clearInterval(s.statusTimer);
+  clearTimeout(s.statusStartTimeout);
+  s.statusTimer = setInterval(() => enqueueInspection(s), LIVE_STATUS_INTERVAL_MS);
+  s.onPageLoaded = () => {
+    clearTimeout(s.statusStartTimeout);
+    s.statusStartTimeout = setTimeout(() => enqueueInspection(s), LIVE_STATUS_INITIAL_DELAY_MS);
+  };
+  s.win.webContents.on('did-finish-load', s.onPageLoaded);
+  if (!s.win.webContents.isLoading()) s.onPageLoaded();
+}
+
+function startTimer(s) {
+  clearInterval(s.timer);
+  if (!hasStreamWindow(s) || s.paused) return;
+  s.timer = setInterval(() => tick(s), getBonusCheckIntervalMs());
+}
+
+async function tick(s) {
+  if (!s || s.busy || s.paused || s.liveStatus !== 'live' || s.offlinePending || !hasStreamWindow(s)) return;
+  s.busy = true;
+  const name = nameFromUrl(s.url);
+  try {
+    const wc = s.win.webContents;
+    if (!wc || wc.isDestroyed() || wc.isLoading()) return;
+    if (await wc.executeJavaScript(CLICK_JS)) {
+      log('Klickversuch bei ' + name + ': Bonus-Button gefunden und geklickt');
+      await sleep(2000);
+      if (!hasStreamWindow(s)) return;
+      const stillThere = await s.win.webContents.executeJavaScript(EXISTS_JS);
+      if (!stillThere) {
+        data.history.push({ t: Date.now(), accountId: s.accountId, ch: name.toLowerCase(), p: POINTS });
+        if (data.history.length > 50000) data.history.splice(0, 5000);
+        log('+' + POINTS + ' Punkte bei ' + name + ' abgeholt');
+      } else {
+        log('Klick bei ' + name + ' ohne Wirkung (Button noch da), neuer Versuch folgt');
+      }
+    }
+  } catch { /* Seite lädt noch */ }
+  finally { s.busy = false; }
+}
+
+// ---------- Streams verwalten ----------
+function normalize(input) {
+  input = (input || '').trim();
+  if (/^https?:\/\//i.test(input)) {
+    try {
+      const u = new URL(input);
+      const host = u.hostname.toLowerCase().replace(/^www\./, '');
+      const channel = u.pathname.split('/').filter(Boolean)[0] || '';
+      if (host !== 'twitch.tv' || !/^[A-Za-z0-9_]{3,25}$/.test(channel)) return null;
+      return 'https://www.twitch.tv/' + channel;
+    } catch { return null; }
+  }
+  if (/^(www\.)?twitch\.tv\//i.test(input)) return normalize('https://' + input);
+  if (/^[A-Za-z0-9_]{3,25}$/.test(input)) return 'https://www.twitch.tv/' + input;
+  return null;
+}
+
+// Zeigt ein Stream-Fenster ohne Fokusübernahme und minimiert es direkt
+// in die Windows-Taskleiste. So bleibt der Stream geladen, verdeckt aber nicht
+// den Desktop oder das Hauptfenster. Manuelles "Anzeigen" bleibt weiterhin möglich.
+function minimizeStreamToTaskbar(win) {
+  if (!win || win.isDestroyed()) return;
+  try {
+    if (win.isMinimized()) return;
+    if (!win.isVisible()) win.showInactive();
+    win.minimize();
+  } catch (error) {
+    console.warn('Stream-Fenster konnte nicht minimiert werden:', error.message);
+  }
+}
+
+function createStreamWindow(s, show = false, minimizeOnReady = true) {
+  const name = nameFromUrl(s.url);
+  const win = new BrowserWindow({
+    width: 1100, height: 650, show: false,
+    title: 'Twitch (' + accountName(s.accountId) + '): ' + name,
+    webPreferences: { partition: getAccountPartition(s.accountId), backgroundThrottling: false }
+  });
+  s.win = win;
+  win.setMenuBarVisibility(false);
+  win.once('ready-to-show', () => {
+    if (s.win !== win || win.isDestroyed()) return;
+    if (s.showAfterOpen || show) {
+      s.showAfterOpen = false;
+      win.show();
+      win.focus();
+    } else if (minimizeOnReady) {
+      minimizeStreamToTaskbar(win);
+    } else {
+      win.hide();
+    }
+  });
+  win.webContents.setAudioMuted(true);
+  win.webContents.on('did-fail-load', (_e, code, desc) => {
+    if (code !== -3 && streams.has(s.id)) log('Ladefehler bei ' + name + ': ' + desc);
+  });
+  win.on('close', (e) => {
+    if (!quitting && streams.has(s.id) && s.win === win) { e.preventDefault(); win.hide(); }
+  });
+  win.on('closed', () => {
+    if (s.win === win) {
+      stopStreamWindowTimers(s, win);
+      s.win = null;
+      saveData();
+      sendState();
+    }
+  });
+  s.assistTimer = startPageAssistant(win, name);
+  startWatchTimeTimer(s);
+  return win;
+}
+
+async function openStreamWindow(s, { show = false, startMonitoring = true } = {}) {
+  const win = createStreamWindow(s, show, !show);
+  if (show) s.showAfterOpen = true;
+  try {
+    await win.loadURL(s.url);
+  } catch (error) {
+    if (streams.has(s.id)) log('Stream konnte nicht geladen werden: ' + nameFromUrl(s.url) + ' (' + error.message + ')');
+  }
+  if (startMonitoring && streams.has(s.id) && hasStreamWindow(s)) {
+    if (!s.paused) startTimer(s);
+    startLiveStatusMonitor(s);
+  }
+  return win;
+}
+
+function enqueueStreamOpen(s, { show = false, startMonitoring = true } = {}) {
+  if (!s || !streams.has(s.id) || quitting) return Promise.resolve();
+  if (hasStreamWindow(s)) {
+    if (show) {
+      if (s.win.isMinimized()) s.win.restore();
+      else s.win.show();
+      s.win.focus();
+    }
+    return Promise.resolve();
+  }
+  if (s.openQueueEntry) {
+    if (show) {
+      s.openQueueEntry.show = true;
+      s.showAfterOpen = true;
+    }
+    return s.openQueueEntry.promise;
+  }
+
+  let resolveEntry;
+  const promise = new Promise(resolve => { resolveEntry = resolve; });
+  const entry = { s, show, startMonitoring, resolve: resolveEntry, promise };
+  s.openQueueEntry = entry;
+  streamOpenQueue.push(entry);
+  processStreamOpenQueue();
+  return promise;
+}
+
+async function processStreamOpenQueue() {
+  if (streamOpenQueueBusy || quitting) return;
+  streamOpenQueueBusy = true;
+  try {
+    while (streamOpenQueue.length && !quitting) {
+      const entry = streamOpenQueue.shift();
+      const s = entry.s;
+      if (!s || !streams.has(s.id)) {
+        if (s) s.openQueueEntry = null;
+        entry.resolve();
+        continue;
+      }
+      try {
+        await openStreamWindow(s, { show: entry.show, startMonitoring: entry.startMonitoring });
+        // Erst nach Ende der Navigation und kurzem Abstand den nächsten Stream öffnen.
+        await sleep(STREAM_OPEN_GAP_MS);
+      } catch (error) {
+        log('Stream-Öffnungswarteschlange: ' + error.message);
+      } finally {
+        s.openQueueEntry = null;
+        entry.resolve();
+      }
+    }
+  } finally {
+    streamOpenQueueBusy = false;
+    if (streamOpenQueue.length && !quitting) processStreamOpenQueue();
+  }
+}
+
+function addStreamForAccount(input, paused = false, restored = false, accountId = DEFAULT_ACCOUNT_ID) {
+  const url = normalize(input);
+  if (!url) return { ok: false, error: 'Ungueltige URL oder Kanalname' };
+  if (!ACCOUNTS.some(a => a.id === accountId)) accountId = DEFAULT_ACCOUNT_ID;
+  const name = nameFromUrl(url);
+  for (const s of streams.values()) {
+    if (s.accountId === accountId && nameFromUrl(s.url).toLowerCase() === name.toLowerCase())
+      return { ok: false, error: name + ' ist bei ' + accountName(accountId) + ' bereits in der Liste' };
+  }
+
+  const id = nextId++;
+  const s = {
+    id, accountId, win: null, url, paused, timer: null, busy: false,
+    liveStatus: 'checking', lastKnownLiveStatus: null, liveCheckedAt: null, offlineConfirmations: 0, offlineSinceAt: null, offlinePending: false,
+    channelPoints: null, channelPointsCheckedAt: null, channelPointsStatus: 'checking', pointsBusy: false,
+    statusTimer: null, statusStartTimeout: null, statusBusy: false, onPageLoaded: null,
+    assistTimer: null, probeBusy: false, watchTimer: null, watchLastTickAt: null,
+    lastWatchSaveAt: 0, lastWatchUiUpdateAt: 0, inspectionQueued: false, openQueueEntry: null, showAfterOpen: false
+  };
+  streams.set(id, s);
+  enqueueStreamOpen(s, { show: false, startMonitoring: true });
+  if (!restored) log('Stream hinzugefuegt (' + accountName(accountId) + '): ' + name);
+  else saveData();
+  sendState();
+  return { ok: true, accountId };
+}
+
+// Bei aktivem Doppelbetrieb wird jeder neu eingetragene Kanal in zwei
+// voneinander getrennten Electron-Sessions geoeffnet. Wenn der Kanal bereits
+// auf einem Account existiert, wird nur die fehlende zweite Instanz erstellt.
+function addStream(input, paused = false, restored = false, accountId = selectedAccountId) {
+  const url = normalize(input);
+  if (!url) return { ok: false, error: 'Ungueltige URL oder Kanalname' };
+  if (!ACCOUNTS.some(a => a.id === accountId)) accountId = DEFAULT_ACCOUNT_ID;
+  const targets = data.settings.openStreamsInBothAccounts
+    ? ACCOUNTS.map(a => a.id)
+    : [accountId];
+  const addedAccounts = [];
+  const existingAccounts = [];
+  const errors = [];
+
+  for (const targetId of targets) {
+    const result = addStreamForAccount(url, paused, restored, targetId);
+    if (result.ok) addedAccounts.push(targetId);
+    else if (/bereits in der Liste/.test(result.error || '')) existingAccounts.push(targetId);
+    else errors.push(result.error || 'Unbekannter Fehler');
+  }
+
+  if (addedAccounts.length === 0) {
+    return { ok: false, error: errors[0] || ('Dieser Kanal ist bereits bei ' + existingAccounts.map(accountName).join(' und ') + ' eingetragen.') };
+  }
+  return { ok: true, addedAccounts, existingAccounts };
+}
+
+function setOpenStreamsInBothAccounts(enabled) {
+  data.settings.openStreamsInBothAccounts = !!enabled;
+  saveData();
+  if (data.settings.openStreamsInBothAccounts) {
+    // Beim Einschalten auch bereits vorhandene Kanaele auf dem jeweils
+    // fehlenden Account ergaenzen, nicht nur kuenftige Eintraege.
+    const currentChannels = [...streams.values()].map(s => ({ url: s.url, paused: !!s.paused }));
+    for (const item of currentChannels) {
+      for (const account of ACCOUNTS) {
+        const name = nameFromUrl(item.url).toLowerCase();
+        const exists = [...streams.values()].some(s =>
+          s.accountId === account.id && nameFromUrl(s.url).toLowerCase() === name
+        );
+        if (!exists) addStreamForAccount(item.url, item.paused, false, account.id);
+      }
+    }
+    log('Doppelbetrieb eingeschaltet: Alle vorhandenen und neuen Kanaele laufen auf beiden Accounts.');
+  } else {
+    log('Doppelbetrieb ausgeschaltet: Neue Kanaele werden nur beim ausgewaehlten Account geoeffnet. Bestehende Fenster bleiben bestehen.');
+  }
+  sendState();
+}
+
+function setReloadInterval(minutes) {
+  const value = Number(minutes);
+  if (![15, 20, 30, 60].includes(value)) return;
+  data.settings.reloadIntervalMinutes = value;
+  saveData();
+  if (data.settings.autoReload) startAutoReloadTimer();
+  log('Automatisches Reload-Intervall auf ' + value + ' Minuten gesetzt (nur OFFLINE-Seiten).');
+}
+
+function setBonusCheckInterval(seconds) {
+  const value = Number(seconds);
+  if (![5, 10, 15].includes(value)) return;
+  data.settings.bonusCheckSeconds = value;
+  for (const stream of streams.values()) {
+    if (!stream.paused && hasStreamWindow(stream)) startTimer(stream);
+  }
+  saveData();
+  log('Bonus-Pruefintervall auf ' + value + ' Sekunden gesetzt.');
+}
+
+function setKeepAwakeEnabled(enabled) {
+  data.settings.keepAwake = !!enabled;
+  if (data.settings.keepAwake) {
+    const ok = startKeepAwake();
+    log(ok ? 'PC-Wachhalten eingeschaltet.' : 'PC-Wachhalten konnte nicht aktiviert werden.');
+  } else {
+    stopKeepAwake();
+    log('PC-Wachhalten ausgeschaltet. Windows-Energieeinstellungen gelten wieder.');
+  }
+  saveData();
+  sendState();
+}
+function getChannelStreams(id) {
+  const selected = streams.get(id);
+  if (!selected) return [];
+  const channel = nameFromUrl(selected.url).toLowerCase();
+  return [...streams.values()].filter(s => nameFromUrl(s.url).toLowerCase() === channel);
+}
+
+// Ein eindeutig erkanntes LIVE-Signal gilt fuer den ganzen Kanal und wird
+// sofort auf beide Account-Zeilen uebertragen. Fehlt das Partnerfenster (z. B.
+// weil der Kanal zuvor gemeinsam OFFLINE war), wird es ueber die serielle
+// Oeffnungswarteschlange nachgeladen.
+function syncChannelLiveStatus(source) {
+  if (!source) return;
+  const group = getChannelStreams(source.id);
+  if (!group.length) return;
+
+  const now = Date.now();
+  let changed = false;
+  const reopened = [];
+
+  for (const peer of group) {
+    if (peer.liveStatus !== 'live' || peer.lastKnownLiveStatus !== 'live') changed = true;
+    peer.liveStatus = 'live';
+    peer.lastKnownLiveStatus = 'live';
+    peer.liveCheckedAt = now;
+    peer.offlineConfirmations = 0;
+    peer.offlineSinceAt = null;
+    peer.offlinePending = false;
+
+    if (hasStreamWindow(peer)) {
+      const watchState = getWatchState(peer);
+      if (!watchState.currentSessionStartedAt) startWatchSession(peer);
+      if (!peer.watchTimer) startWatchTimeTimer(peer);
+      if (!peer.paused && !peer.timer) startTimer(peer);
+      if (!peer.watchLastTickAt) peer.watchLastTickAt = now;
+      if (showOnlyLiveWindows && !peer.win.isVisible()) minimizeStreamToTaskbar(peer.win);
+    } else {
+      // Ohne geladenen Stream darf keine Watchtime gutgeschrieben werden.
+      peer.watchLastTickAt = null;
+      if (peer !== source && !peer.openQueueEntry && !peer.probeBusy) {
+        enqueueStreamOpen(peer, { show: false, startMonitoring: true });
+        reopened.push(accountName(peer.accountId));
+      }
+    }
+  }
+
+  if (changed && group.length > 1) {
+    log(nameFromUrl(source.url) + ': LIVE-Status mit ' + group.length + ' Accounts synchronisiert' +
+      (reopened.length ? '; fehlendes Fenster wird fuer ' + reopened.join(', ') + ' nachgeladen' : '') + '.');
+  }
+  sendState();
+}
+
+// Ein bestätigter OFFLINE-Status gilt für den Kanal, nicht nur für einen Login.
+// Deshalb werden beide Account-Fenster gemeinsam geschlossen und beide Karten-
+// Status auf OFFLINE gesetzt. Unbekannte Zustände/Ads rufen diese Funktion nie auf.
+function closeChannelWindowsWhenOffline(source, reason = 'OFFLINE bestaetigt') {
+  if (!source) return;
+  const group = getChannelStreams(source.id);
+  if (!group.length) return;
+
+  const now = Date.now();
+  const channelName = nameFromUrl(source.url);
+  const closedAccounts = [];
+
+  for (const peer of group) {
+    // Den letzten messbaren Live-Zeitraum des anderen Accounts noch sichern,
+    // bevor dessen Fenster und Watchtime-Timer geschlossen werden.
+    if (peer !== source && peer.liveStatus === 'live' && hasStreamWindow(peer)) {
+      recordWatchTime(peer);
+    }
+
+    const watchState = getWatchState(peer);
+    if (watchState.currentSessionStartedAt) finishWatchSession(peer);
+
+    peer.liveStatus = 'offline';
+    peer.lastKnownLiveStatus = 'offline';
+    peer.liveCheckedAt = now;
+    peer.offlineSinceAt = source.offlineSinceAt || now;
+    peer.offlineConfirmations = Math.max(peer.offlineConfirmations || 0, OFFLINE_CONFIRMATIONS_REQUIRED);
+    peer.offlinePending = false;
+    peer.watchLastTickAt = null;
+    peer.channelOfflineConfirmedAt = now;
+
+    if (hasStreamWindow(peer)) {
+      closedAccounts.push(accountName(peer.accountId));
+      destroyStreamWindow(peer);
+    }
+  }
+
+  log(channelName + ': ' + reason + '. Fenster fuer beide Accounts geschlossen' +
+    (closedAccounts.length ? ' (' + closedAccounts.join(', ') + ')' : '') +
+    '. Neue gemeinsame Pruefung in 5 Minuten.');
+  saveData();
+  sendState();
+}
+
+function removeStream(id) {
+  const group = getChannelStreams(id);
+  if (!group.length) return;
+  // Erst alle aus der Map entfernen, damit jeder Speichervorgang die Gruppe vollständig entfernt.
+  for (const s of group) streams.delete(s.id);
+  for (const s of group) destroyStreamWindow(s);
+  saveData();
+  log('Kanal entfernt: ' + nameFromUrl(group[0].url) + ' (' + group.length + ' Account(s)).');
+  sendState();
+}
+
+function setPaused(s, paused) {
+  s.paused = !!paused;
+  if (s.paused) clearInterval(s.timer);
+  else if (hasStreamWindow(s)) startTimer(s);
+  else enqueueStreamOpen(s, { show: false, startMonitoring: true });
+  saveData();
+  sendState();
+}
+
+function toggleChannelStreams(id) {
+  const group = getChannelStreams(id);
+  if (!group.length) return;
+  const shouldPause = !group.every(s => s.paused);
+  for (const s of group) setPaused(s, shouldPause);
+  log((shouldPause ? 'Pausiert: ' : 'Gestartet: ') + nameFromUrl(group[0].url) + ' für ' + group.length + ' Account(s).');
+}
+
+async function showChannelStreams(id) {
+  const selected = streams.get(id);
+  if (!selected) return;
+  const group = getChannelStreams(id).sort((a, b) => a.accountId.localeCompare(b.accountId));
+  for (const s of group) {
+    if (hasStreamWindow(s)) {
+      try {
+        if (s.win.isMinimized()) s.win.restore();
+        else s.win.show();
+        s.win.focus();
+      } catch (error) {
+        log('Fenster konnte nicht angezeigt werden (' + accountName(s.accountId) + '): ' + error.message);
+      }
+    } else {
+      s.showAfterOpen = true;
+      await enqueueStreamOpen(s, { show: true, startMonitoring: true });
+    }
+    await sleep(350);
+  }
+  log(nameFromUrl(selected.url) + ': Fenster für ' + group.length + ' Account(s) angezeigt.');
+}
+
+async function probeOfflineStream(s, { showWhenLive = false } = {}) {
+  if (!s || !streams.has(s.id) || s.probeBusy || s.openQueueEntry) return;
+  if (hasStreamWindow(s)) {
+    if (showWhenLive && s.liveStatus === 'live') minimizeStreamToTaskbar(s.win);
+    return;
+  }
+
+  s.probeBusy = true;
+  s.liveStatus = 'checking';
+  sendState();
+  // Probe-Fenster bleiben unsichtbar, bis LIVE wirklich bestätigt ist.
+  const win = createStreamWindow(s, false, false);
+  try {
+    await win.loadURL(s.url);
+    await sleep(OFFLINE_PROBE_WAIT_MS);
+    if (!streams.has(s.id) || win.isDestroyed() || s.win !== win) return;
+    const result = await win.webContents.executeJavaScript(LIVE_STATUS_JS);
+    if (!streams.has(s.id) || win.isDestroyed() || s.win !== win) return;
+    const status = result && ['live', 'offline', 'unknown'].includes(result.status) ? result.status : 'unknown';
+    s.liveCheckedAt = Date.now();
+
+    if (status === 'live') {
+      s.offlineConfirmations = 0;
+      s.offlineSinceAt = null;
+      s.offlinePending = false;
+      s.liveStatus = 'live';
+      s.lastKnownLiveStatus = 'live';
+      syncChannelLiveStatus(s);
+      startWatchSession(s);
+      startWatchTimeTimer(s);
+      if (!s.paused) startTimer(s);
+      startLiveStatusMonitor(s);
+      enqueueInspection(s);
+      minimizeStreamToTaskbar(win);
+      log(nameFromUrl(s.url) + ' ist wieder LIVE. Stream-Fenster bleibt minimiert.');
+    } else if (status === 'offline' && !(result && result.ad)) {
+      if ((s.offlineConfirmations || 0) === 0) s.offlineSinceAt = Date.now();
+      s.offlineConfirmations = (s.offlineConfirmations || 0) + 1;
+      s.offlinePending = true;
+      s.liveStatus = s.lastKnownLiveStatus === 'live' ? 'live' : 'unknown';
+      const offlineSpan = Date.now() - (s.offlineSinceAt || Date.now());
+      if (s.offlineConfirmations >= OFFLINE_CONFIRMATIONS_REQUIRED && offlineSpan >= OFFLINE_CONFIRMATION_MIN_SPAN_MS) {
+        s.liveStatus = 'offline';
+        s.offlinePending = false;
+        s.lastKnownLiveStatus = 'offline';
+        closeChannelWindowsWhenOffline(s,
+          'bei ' + accountName(s.accountId) + ' in der Wiederholungspruefung ' + OFFLINE_CONFIRMATIONS_REQUIRED + ' Mal als OFFLINE bestaetigt');
+      } else {
+        startWatchTimeTimer(s);
+        if (!s.paused) startTimer(s);
+        startLiveStatusMonitor(s);
+        enqueueInspection(s);
+        log(nameFromUrl(s.url) + ': OFFLINE-Signal ' + s.offlineConfirmations + '/' + OFFLINE_CONFIRMATIONS_REQUIRED + '. Fenster bleibt unsichtbar und prüft erneut.');
+      }
+    } else {
+      // Werbung/Status unbekannt niemals als OFFLINE interpretieren. Fenster verborgen
+      // weiterlaufen lassen, bis eine eindeutige LIVE- oder fünffache OFFLINE-Bestätigung vorliegt.
+      s.offlineConfirmations = 0;
+      s.offlineSinceAt = null;
+      s.offlinePending = false;
+      s.liveStatus = s.lastKnownLiveStatus === 'live' ? 'live' : 'unknown';
+      if (s.liveStatus === 'live' && showOnlyLiveWindows) minimizeStreamToTaskbar(win);
+      startWatchTimeTimer(s);
+      if (!s.paused) startTimer(s);
+      startLiveStatusMonitor(s);
+      enqueueInspection(s);
+      log(nameFromUrl(s.url) + ': Live-Status nicht eindeutig' + ((result && result.ad) ? ' (Werbung erkannt)' : '') + '. Fenster bleibt unsichtbar und wird weiter geprüft.');
+    }
+  } catch (error) {
+    s.liveStatus = 'unknown';
+    s.offlineConfirmations = 0;
+    s.offlineSinceAt = null;
+    s.offlinePending = false;
+    s.liveCheckedAt = Date.now();
+    startWatchTimeTimer(s);
+    startLiveStatusMonitor(s);
+    enqueueInspection(s);
+    log('Live-Prüfung bei ' + nameFromUrl(s.url) + ' fehlgeschlagen: ' + error.message + '. Fenster bleibt verborgen und wird weiter geprüft.');
+  } finally {
+    s.probeBusy = false;
+    sendState();
+  }
+}
+
+async function retryOfflineStreams() {
+  if (quitting || offlineRetryBusy) return;
+  offlineRetryBusy = true;
+  try {
+    const candidates = [...streams.values()].filter(s => !hasStreamWindow(s) && !s.probeBusy);
+    for (const s of candidates) {
+      if (quitting) break;
+      await probeOfflineStream(s, { showWhenLive: showOnlyLiveWindows });
+      await sleep(STREAM_OPEN_GAP_MS);
+    }
+  } finally {
+    offlineRetryBusy = false;
+  }
+}
+
+function startOfflineRetryTimer() {
+  if (offlineRetryTimer) clearInterval(offlineRetryTimer);
+  offlineRetryTimer = setInterval(() => { retryOfflineStreams(); }, OFFLINE_RECHECK_INTERVAL_MS);
+}
+
+async function showAllLiveStreams() {
+  showOnlyLiveWindows = true;
+  for (const s of streams.values()) {
+    if (quitting) break;
+    if (!hasStreamWindow(s)) {
+      await probeOfflineStream(s, { showWhenLive: true });
+    } else {
+      await checkLiveStatus(s);
+      if (hasStreamWindow(s)) {
+        if (s.liveStatus === 'live') minimizeStreamToTaskbar(s.win);
+        else s.win.hide();
+      }
+    }
+    await sleep(STREAM_OPEN_GAP_MS);
+  }
+  log('Alle Kanäle nacheinander geprüft. LIVE-Fenster bleiben minimiert; bestätigte OFFLINE-Kanäle werden alle 5 Minuten einzeln erneut geprüft.');
+}
+
+// ---------- Automatischer Seiten-Reload ----------
+function stopAutoReloadTimer() {
+  if (autoReloadTimer) {
+    clearInterval(autoReloadTimer);
+    autoReloadTimer = null;
+  }
+}
+
+function reloadAllStreamPages() {
+  if (!data.settings.autoReload) return;
+
+  let reloaded = 0;
+  let skipped = 0;
+  for (const s of streams.values()) {
+    if (!s.win || s.win.isDestroyed()) continue;
+    const wc = s.win.webContents;
+    if (!wc || wc.isDestroyed()) continue;
+
+    // LIVE-Streams niemals automatisch neu laden: Das könnte laufende
+    // Watchzeit/15-Minuten-Boni unterbrechen. Unbekannte Status ebenfalls auslassen.
+    if (s.liveStatus !== 'offline' || s.busy || wc.isLoading()) {
+      skipped++;
+      continue;
+    }
+
+    try {
+      wc.reload();
+      reloaded++;
+    } catch (error) {
+      log('Reload fehlgeschlagen bei ' + nameFromUrl(s.url) + ': ' + error.message);
+    }
+  }
+
+  if (reloaded || skipped) {
+    log('20-Minuten-Reload: ' + reloaded + ' Stream(s) neu geladen' +
+      (skipped ? ', ' + skipped + ' wegen laufender Aktivität übersprungen.' : '.'));
+  }
+}
+
+function startAutoReloadTimer() {
+  stopAutoReloadTimer();
+  if (!data.settings.autoReload) return;
+  // Der erste Reload erfolgt erst nach 20 Minuten, nicht sofort beim Einschalten.
+  autoReloadTimer = setInterval(reloadAllStreamPages, getReloadIntervalMs());
+}
+
+function setAutoReload(enabled) {
+  data.settings.autoReload = !!enabled;
+  saveData();
+  if (data.settings.autoReload) {
+    startAutoReloadTimer();
+    log('Automatischer Seiten-Reload eingeschaltet (alle ' + (Number(data.settings.reloadIntervalMinutes) || 20) + ' Minuten; nur OFFLINE-Seiten).');
+  } else {
+    stopAutoReloadTimer();
+    log('Automatischer Seiten-Reload ausgeschaltet.');
+  }
+}
+
+// ---------- Oberfläche (HTML) ----------
+const HTML = `<!DOCTYPE html>
+<html lang="de"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Twitch Claimer 1.6.0</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #090b13;
+    --panel: rgba(20, 24, 39, .92);
+    --panel-2: #171d30;
+    --line: rgba(160, 174, 218, .13);
+    --muted: #8e98b5;
+    --text: #edf1ff;
+    --purple: #a78bfa;
+    --purple-2: #7c3aed;
+    --cyan: #67e8f9;
+    --green: #4ade80;
+    --red: #fb7185;
+    --amber: #fbbf24;
+  }
+  * { box-sizing: border-box; }
+  html { min-height: 100%; background: var(--bg); }
+  body {
+    min-height: 100vh; margin: 0; padding: 26px 28px 34px;
+    color: var(--text); font-family: Inter, "Segoe UI", system-ui, sans-serif;
+    background:
+      radial-gradient(900px 500px at 5% -5%, rgba(124, 58, 237, .21), transparent 62%),
+      radial-gradient(750px 440px at 100% 2%, rgba(34, 211, 238, .12), transparent 62%),
+      linear-gradient(145deg, #090b13 0%, #0c1020 52%, #0a0e19 100%);
+  }
+  button, input, select { font: inherit; }
+  button { border: 0; color: white; cursor: pointer; transition: transform .18s ease, filter .18s ease, box-shadow .18s ease; }
+  button:hover { filter: brightness(1.12); transform: translateY(-1px); }
+  button:active { transform: translateY(0) scale(.98); }
+  button:disabled { opacity: .55; cursor: wait; transform: none; }
+  .app-shell { max-width: 1440px; margin: 0 auto; }
+  .hero { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-bottom: 24px; }
+  .brand { display: flex; align-items: center; gap: 14px; min-width: 0; }
+  .brand-mark {
+    width: 52px; height: 52px; display: grid; place-items: center; flex: 0 0 auto;
+    border-radius: 17px; color: white; font-size: 24px; font-weight: 900;
+    background: linear-gradient(145deg, #a78bfa, #7c3aed 58%, #4f46e5);
+    box-shadow: 0 9px 30px rgba(124, 58, 237, .34), inset 0 1px 0 rgba(255,255,255,.28);
+  }
+  .brand h1 { margin: 0; font-size: clamp(22px, 3vw, 29px); letter-spacing: -.8px; line-height: 1.12; }
+  .brand p { margin: 5px 0 0; color: var(--muted); font-size: 12px; letter-spacing: .2px; }
+  .header-pill { display: inline-flex; align-items: center; gap: 9px; padding: 9px 13px; border: 1px solid var(--line); border-radius: 999px; background: rgba(17, 22, 38, .8); color: #c4cce2; font-size: 11px; font-weight: 800; letter-spacing: 1.05px; white-space: nowrap; }
+  .header-pill .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 0 rgba(74,222,128,.55); animation: pulseDot 1.9s infinite; }
+  .stats-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 13px; margin-bottom: 15px; }
+  .stat-card { position: relative; overflow: hidden; min-height: 122px; padding: 17px 19px; border: 1px solid var(--line); border-radius: 17px; background: linear-gradient(135deg, rgba(28, 34, 56, .96), rgba(17, 21, 36, .96)); box-shadow: 0 12px 30px rgba(0,0,0,.14); }
+  .stat-card::after { content: ""; position: absolute; width: 130px; height: 130px; right: -40px; top: -55px; border-radius: 50%; background: var(--glow, rgba(167,139,250,.2)); filter: blur(2px); }
+  .stat-card:nth-child(2) { --glow: rgba(103,232,249,.18); }
+  .stat-card:nth-child(3) { --glow: rgba(74,222,128,.15); }
+  .stat-top { display: flex; align-items: center; justify-content: space-between; color: #aab4ce; font-size: 12px; font-weight: 650; }
+  .stat-icon { width: 29px; height: 29px; display: grid; place-items: center; border-radius: 10px; background: rgba(167,139,250,.14); color: #c4b5fd; font-size: 15px; }
+  .stat-card:nth-child(2) .stat-icon { background: rgba(103,232,249,.12); color: var(--cyan); }
+  .stat-card:nth-child(3) .stat-icon { background: rgba(74,222,128,.12); color: var(--green); }
+  .stat-value { position: relative; z-index: 1; margin-top: 9px; font-size: 29px; font-weight: 850; letter-spacing: -.8px; line-height: 1; font-variant-numeric: tabular-nums; }
+  .stat-sub { position: relative; z-index: 1; margin-top: 7px; color: #8792af; font-size: 11px; }
+  .panel { border: 1px solid var(--line); border-radius: 18px; background: var(--panel); box-shadow: 0 16px 42px rgba(0,0,0,.18); backdrop-filter: blur(16px); }
+  .leaderboard-panel { padding: 17px 18px 15px; margin-bottom: 15px; }
+  .section-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 13px; }
+  .section-title { margin: 0; font-size: 15px; font-weight: 800; letter-spacing: -.2px; }
+  .section-subtitle { margin: 4px 0 0; color: var(--muted); font-size: 11px; }
+  .section-tag { padding: 6px 9px; border: 1px solid rgba(167,139,250,.2); border-radius: 999px; color: #c4b5fd; background: rgba(124,58,237,.11); font-size: 10px; font-weight: 800; letter-spacing: .6px; white-space: nowrap; }
+  #leaderboard { display: grid; gap: 7px; }
+  .rank-row { position: relative; overflow: hidden; display: grid; grid-template-columns: 31px minmax(120px, 1fr) minmax(90px, 170px) auto; align-items: center; gap: 12px; min-height: 54px; padding: 8px 11px; border: 1px solid rgba(153, 167, 208, .09); border-radius: 12px; background: rgba(12, 17, 31, .75); }
+  .rank-number { width: 27px; height: 27px; display: grid; place-items: center; border-radius: 9px; color: #aab4ce; background: rgba(148,163,184,.1); font-size: 11px; font-weight: 900; }
+  .rank-row:nth-child(1) .rank-number { color: #1d1535; background: linear-gradient(135deg, #f8d878, #b78aef); }
+  .rank-row:nth-child(2) .rank-number { color: #10233a; background: linear-gradient(135deg, #d5e7f6, #8ca9c8); }
+  .rank-row:nth-child(3) .rank-number { color: #321b12; background: linear-gradient(135deg, #eab38b, #b77c55); }
+  .rank-main { min-width: 0; }
+  .rank-name { overflow: hidden; color: #edf1ff; font-size: 12px; font-weight: 750; text-overflow: ellipsis; white-space: nowrap; }
+  .rank-accounts { margin-top: 3px; color: #7f8aa8; font-size: 10px; }
+  .rank-track { height: 5px; overflow: hidden; border-radius: 20px; background: rgba(148,163,184,.12); }
+  .rank-track span { display: block; height: 100%; width: 0; border-radius: inherit; background: linear-gradient(90deg, #8b5cf6, #67e8f9); transition: width .65s cubic-bezier(.2,.8,.2,1); }
+  .rank-points { min-width: 75px; text-align: right; color: #c4b5fd; font-size: 12px; font-weight: 850; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .rank-points small { color: #7783a0; font-size: 9px; font-weight: 600; }
+  .empty-rank { padding: 13px; border: 1px dashed rgba(153,167,208,.16); border-radius: 12px; color: #7f8aa8; text-align: center; font-size: 11px; }
+  .streams-panel { padding: 18px; margin-bottom: 15px; }
+  .stream-head { align-items: center; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+  .control-select, input { min-height: 40px; padding: 9px 12px; border: 1px solid rgba(153,167,208,.17); border-radius: 10px; outline: none; background: #0e1425; color: var(--text); font-size: 12px; }
+  .control-select:focus, input:focus { border-color: rgba(167,139,250,.7); box-shadow: 0 0 0 3px rgba(124,58,237,.13); }
+  #accountSelect { min-width: 145px; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 39px; padding: 9px 13px; border-radius: 10px; font-size: 11px; font-weight: 750; letter-spacing: .1px; white-space: nowrap; }
+  .btn-primary { background: linear-gradient(135deg, #8b5cf6, #6d36d9); box-shadow: 0 6px 16px rgba(109,54,217,.22); }
+  .btn-quiet { border: 1px solid rgba(153,167,208,.14); background: rgba(39,47,70,.85); color: #d7def2; }
+  .btn-green { background: linear-gradient(135deg, #22c55e, #15803d); }
+  .btn-orange { background: linear-gradient(135deg, #f59e0b, #b45309); }
+  .btn-red { border: 1px solid rgba(251,113,133,.18); background: rgba(190, 43, 74, .82); }
+  .add-row { display: flex; gap: 8px; margin-bottom: 9px; }
+  .add-row input { flex: 1; min-width: 130px; }
+  #err { min-height: 17px; margin: 0 0 8px; color: #fda4af; font-size: 11px; }
+  .action-row { padding-bottom: 13px; border-bottom: 1px solid var(--line); }
+  #list { display: grid; gap: 9px; margin-top: 13px; }
+  .item { position: relative; overflow: hidden; display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 16px; padding: 14px 15px; border: 1px solid rgba(153,167,208,.13); border-radius: 14px; background: linear-gradient(110deg, rgba(27,34,55,.94), rgba(16,22,38,.96)); box-shadow: 0 7px 22px rgba(0,0,0,.12); transition: border-color .2s ease, transform .2s ease, box-shadow .2s ease; }
+  .item::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: linear-gradient(180deg, #a78bfa, #67e8f9); opacity: .9; }
+  .item:hover { transform: translateY(-1px); border-color: rgba(167,139,250,.28); box-shadow: 0 11px 26px rgba(0,0,0,.2); }
+  .channel-info { min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; }
+  .name { max-width: 100%; overflow-wrap: anywhere; color: #f2f4ff; font-size: 14px; font-weight: 850; letter-spacing: -.1px; }
+  .channel-metrics { display: flex; flex-wrap: wrap; gap: 7px; flex-basis: 100%; margin-top: 3px; }
+  .account-lines { flex-direction: column; }
+  .account-line { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 9px; width: fit-content; max-width: 100%; padding: 6px 9px; border: 1px solid rgba(153,167,208,.1); border-radius: 9px; background: rgba(8,13,25,.54); color: #c8d0e6; font-size: 10px; }
+  .account-label { color: #aeb8d2; font-size: 10px; font-weight: 800; }
+  .account-details { color: #8d99b7; font-size: 10px; }
+  .live-status { display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px; border: 1px solid transparent; border-radius: 999px; font-size: 9px; font-weight: 900; letter-spacing: .7px; white-space: nowrap; }
+  .live-status.live { border-color: rgba(74,222,128,.19); background: rgba(22,163,74,.14); color: #6ee7a0; }
+  .live-status.live::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #4ade80; box-shadow: 0 0 9px rgba(74,222,128,.75); }
+  .live-status.offline { border-color: rgba(251,113,133,.18); background: rgba(190,24,93,.13); color: #fda4af; }
+  .live-status.offline::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #fb7185; }
+  .live-status.checking { border-color: rgba(167,139,250,.18); background: rgba(124,58,237,.13); color: #c4b5fd; }
+  .live-status.checking::before { content: ""; width: 6px; height: 6px; border: 1px solid #c4b5fd; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+  .live-status.unknown { border-color: rgba(251,191,36,.18); background: rgba(180,83,9,.13); color: #fcd34d; }
+  .balance { color: #c4b5fd; }
+  .session-earned { color: #6ee7a0; }
+  .channel-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
+  .channel-actions .btn { min-height: 34px; padding: 7px 10px; font-size: 10px; }
+  .empty { padding: 22px 14px; border: 1px dashed rgba(153,167,208,.17); border-radius: 13px; color: #8490ad; text-align: center; font-size: 12px; }
+  .hint-strip { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px; margin-top: 12px; }
+  .hint { padding: 9px 11px; border: 1px solid rgba(153,167,208,.08); border-radius: 10px; background: rgba(8,13,25,.36); color: #7f8aa7; font-size: 10px; line-height: 1.5; }
+  .bottom-panel { padding: 16px 18px; }
+  #log { height: 160px; overflow-y: auto; padding: 7px; border: 1px solid rgba(153,167,208,.1); border-radius: 11px; background: rgba(7,11,21,.78); font: 10px/1.5 Consolas, monospace; }
+  #log .log-row { display: flex; gap: 9px; padding: 4px 6px; border-bottom: 1px solid rgba(153,167,208,.06); color: #b6c0d8; }
+  #log .log-row.problem { border-left: 2px solid #fb7185; background: rgba(190,24,93,.10); color: #fda4af; font-weight: 650; }
+  #log .log-row.problem .t { color: #fb7185; }
+  #log .t { color: #68748f; white-space: nowrap; }
+  .log-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 9px; }
+  #dataFile { margin-top: 10px; color: #66728e; word-break: break-word; }
+  .modal-backdrop { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; padding: 18px; background: rgba(3,5,12,.78); backdrop-filter: blur(10px); }
+  .modal-backdrop[hidden] { display: none; }
+  .modal { width: min(660px,100%); max-height: 90vh; overflow-y: auto; padding: 21px; border: 1px solid rgba(167,139,250,.22); border-radius: 18px; background: linear-gradient(145deg,#171d30,#101525); box-shadow: 0 25px 90px rgba(0,0,0,.62); }
+  .modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+  .modal-head h2 { margin: 0; font-size: 17px; }
+  .settings-block { margin: 10px 0; padding: 14px; border: 1px solid rgba(153,167,208,.11); border-radius: 13px; background: rgba(7,12,24,.4); }
+  .settings-block > strong { display: block; margin-bottom: 10px; color: #e4e9fa; font-size: 12px; }
+  .settings-block small { display: block; margin-top: 6px; color: #818daa; font-size: 10px; line-height: 1.55; }
+  .settings-line { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin: 9px 0; color: #cbd4ea; font-size: 11px; }
+  .settings-line label { display: flex; align-items: center; gap: 9px; cursor: pointer; }
+  input[type="checkbox"] { width: 16px; height: 16px; accent-color: #8b5cf6; }
+  .settings-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .points-fly { position: fixed; z-index: 50; pointer-events: none; padding: 7px 10px; border: 1px solid rgba(110,231,183,.55); border-radius: 999px; background: linear-gradient(135deg,rgba(16,185,129,.96),rgba(8,145,178,.96)); color: #f0fdfa; font-size: 11px; font-weight: 950; letter-spacing: .2px; box-shadow: 0 7px 25px rgba(16,185,129,.27); white-space: nowrap; }
+  .rank-row.gain { border-color: rgba(103,232,249,.55); box-shadow: 0 0 0 1px rgba(103,232,249,.1), 0 0 24px rgba(103,232,249,.08); }
+  .rank-row.gain .rank-points { color: #6ee7b7; }
+  @keyframes pulseDot { 0% { box-shadow: 0 0 0 0 rgba(74,222,128,.55); } 70% { box-shadow: 0 0 0 7px rgba(74,222,128,0); } 100% { box-shadow: 0 0 0 0 rgba(74,222,128,0); } }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (max-width: 850px) {
+    body { padding: 18px 14px 25px; }
+    .hero { align-items: flex-start; }
+    .header-pill { font-size: 9px; }
+    .item { grid-template-columns: 1fr; }
+    .channel-actions { justify-content: flex-start; }
+  }
+  @media (max-width: 620px) {
+    .stats-grid { gap: 7px; }
+    .stat-card { min-height: 112px; padding: 12px; }
+    .stat-value { font-size: 22px; }
+    .stat-sub { font-size: 9px; }
+    .header-pill { display: none; }
+    .rank-row { grid-template-columns: 28px minmax(80px,1fr) auto; gap: 8px; }
+    .rank-track { display: none; }
+    .hint-strip { grid-template-columns: 1fr; }
+    .add-row { flex-wrap: wrap; }
+    .add-row input { flex-basis: 100%; }
+  }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; } }
+</style></head>
+<body>
+<div class="app-shell">
+  <header class="hero">
+    <div class="brand">
+      <div class="brand-mark">TC</div>
+      <div><h1>Twitch Claimer</h1><p>NEBULA DASHBOARD · 2 GETRENNTE ACCOUNTS</p></div>
+    </div>
+    <div class="header-pill"><span class="pulse"></span> MONITORING AKTIV</div>
+  </header>
+
+  <section class="stats-grid">
+    <div class="stat-card"><div class="stat-top"><span>Gesamt gesammelt</span><span class="stat-icon">✦</span></div><div class="stat-value" id="sTotal">0</div><div class="stat-sub" id="sTotalC">0 Truhen</div></div>
+    <div class="stat-card"><div class="stat-top"><span>Heute gesammelt</span><span class="stat-icon">◷</span></div><div class="stat-value" id="sToday">0</div><div class="stat-sub" id="sTodayC">0 Truhen</div></div>
+    <div class="stat-card"><div class="stat-top"><span>Diese Woche</span><span class="stat-icon">↗</span></div><div class="stat-value" id="sWeek">0</div><div class="stat-sub" id="sWeekC">0 Truhen</div></div>
+  </section>
+
+  <section class="panel leaderboard-panel">
+    <div class="section-heading"><div><h2 class="section-title">✦ Punkte-Ranking</h2><p class="section-subtitle">Kanäle nach geschätztem Sitzungszuwachs · beide Accounts zusammengerechnet</p></div><span class="section-tag">TOP KANÄLE</span></div>
+    <div id="leaderboard"><div class="empty-rank">Sobald Punkte gesammelt werden, erscheint hier dein Ranking.</div></div>
+  </section>
+
+  <section class="panel streams-panel">
+    <div class="section-heading stream-head"><div><h2 class="section-title">Deine Streams</h2><p class="section-subtitle">Ein Eintrag pro Kanal · beide Twitch-Logins separat verwaltet</p></div><button class="btn btn-quiet" id="settingsOpen">⚙ Einstellungen</button></div>
+    <div class="toolbar">
+      <select class="control-select" id="accountSelect" aria-label="Account fuer Einzelbetrieb"><option value="account-1">Account 1</option><option value="account-2">Account 2</option></select>
+      <button class="btn btn-quiet" id="login">⇧ Ausgewählten Account einloggen</button>
+    </div>
+    <div class="add-row"><input id="url" placeholder="Twitch-Kanal oder URL eingeben, z. B. gronkh"><button class="btn btn-primary" id="add">＋ Stream hinzufügen</button></div>
+    <div id="err"></div>
+    <div class="toolbar action-row"><button class="btn btn-green" id="startAll">▶ Alle starten</button><button class="btn btn-orange" id="pauseAll">Ⅱ Alle pausieren</button><button class="btn btn-quiet" id="showAll">▣ Alle LIVE anzeigen</button></div>
+    <div id="list"></div>
+    <div class="hint-strip">
+      <div class="hint" id="modeHint">Doppelbetrieb ist standardmäßig aktiv. Melde dich separat bei Account 1 und Account 2 an.</div>
+      <div class="hint">OFFLINE wird erst nach mehreren eindeutigen Prüfungen bestätigt. Werbung, Ladephasen und unklare Zustände lösen kein Schließen aus.</div>
+      <div class="hint">Watch-Punkte und Streaks sind lokale Schätzungen. Twitch entscheidet selbst, ob Watchtime gutgeschrieben wird.</div>
+      <div class="hint">Streams werden nacheinander geöffnet und geprüft, um Lastspitzen zu reduzieren. LIVE-Seiten werden beim automatischen Reload ausgelassen.</div>
+    </div>
+  </section>
+
+  <section class="panel bottom-panel">
+    <div class="section-heading"><div><h2 class="section-title">Aktivitätsprotokoll</h2><p class="section-subtitle">Ereignisse, erkannte Punkte und mögliche Fehler</p></div><span class="section-tag">LIVE LOG</span></div>
+    <div id="log"></div>
+    <div class="log-actions"><button class="btn btn-quiet" id="clearLog">Protokoll leeren</button><button class="btn btn-quiet" id="openData">Datenordner öffnen</button></div>
+    <div class="hint" id="dataFile"></div>
+  </section>
+
+  <div id="settingsOverlay" class="modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+      <div class="modal-head"><h2 id="settingsTitle">⚙ Einstellungen</h2><button class="btn btn-quiet" id="settingsClose">Schließen</button></div>
+      <div class="settings-block">
+        <strong>Accounts und Streams</strong>
+        <div class="settings-line"><label><input id="openBothAccounts" type="checkbox"> Neue Streams in beiden Accounts öffnen</label></div>
+        <small>Wenn aktiviert, wird jeder Kanal in beiden getrennten Twitch-Sessions geöffnet. Beim Einschalten werden bereits gespeicherte Kanäle auf den fehlenden Account ergänzt.</small>
+        <div class="settings-buttons"><button class="btn btn-quiet" id="loginAccount1">Account 1 bei Twitch anmelden</button><button class="btn btn-quiet" id="loginAccount2">Account 2 bei Twitch anmelden</button></div>
+      </div>
+      <div class="settings-block">
+        <strong>Automatische Abläufe</strong>
+        <div class="settings-line"><label><input id="autoReload" type="checkbox"> Automatisches Neuladen aktivieren</label></div>
+        <div class="settings-line"><label for="reloadInterval">Reload-Abstand</label><select class="control-select" id="reloadInterval"><option value="15">15 Minuten</option><option value="20">20 Minuten</option><option value="30">30 Minuten</option><option value="60">60 Minuten</option></select></div>
+        <small>Nur bestätigte OFFLINE-Seiten werden neu geladen. LIVE-Streams und unklare Status werden übersprungen.</small>
+        <div class="settings-line"><label for="bonusInterval">Bonus-Truhe prüfen alle</label><select class="control-select" id="bonusInterval"><option value="5">5 Sekunden</option><option value="10">10 Sekunden</option><option value="15">15 Sekunden</option></select></div>
+      </div>
+      <div class="settings-block">
+        <strong>Windows</strong>
+        <div class="settings-line"><label><input id="keepAwake" type="checkbox"> PC wach halten, solange der Claimer läuft</label></div>
+        <small>Der Bildschirm darf weiterhin ausgehen. Beim Deaktivieren gelten wieder deine normalen Windows-Energieeinstellungen.</small>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const { ipcRenderer } = require('electron');
+  const $ = (id) => document.getElementById(id);
+  const fmt = (n) => n.toLocaleString('de-DE');
+  const previousChannelTotals = new Map();
+  let firstStateReceived = false;
+
+  async function add() {
+    const input = $('url').value.trim();
+    if (!input) { $('err').textContent = 'Bitte einen Twitch-Kanalnamen oder eine Twitch-URL eingeben.'; return; }
+    $('err').textContent = '';
+    $('add').disabled = true;
+    try {
+      const r = await ipcRenderer.invoke('add', input, $('accountSelect').value);
+      if (!r.ok) { $('err').textContent = r.error || 'Stream konnte nicht hinzugefügt werden.'; }
+      else {
+        $('url').value = '';
+        const added = (r.addedAccounts || []).map(id => id === 'account-1' ? 'Account 1' : 'Account 2');
+        const existed = (r.existingAccounts || []).map(id => id === 'account-1' ? 'Account 1' : 'Account 2');
+        $('err').textContent = existed.length
+          ? 'Neu geöffnet: ' + (added.join(', ') || 'kein Account') + '. Bereits vorhanden: ' + existed.join(', ') + '.'
+          : 'Stream für ' + added.join(' und ') + ' hinzugefügt.';
+      }
+    } catch (error) {
+      $('err').textContent = 'Fehler beim Hinzufügen: ' + (error && error.message ? error.message : String(error));
+    } finally { $('add').disabled = false; }
+  }
+  $('add').onclick = add;
+  $('url').onkeydown = (e) => { if (e.key === 'Enter') add(); };
+  $('login').onclick = () => ipcRenderer.send('login', $('accountSelect').value);
+  $('loginAccount1').onclick = () => ipcRenderer.send('login', 'account-1');
+  $('loginAccount2').onclick = () => ipcRenderer.send('login', 'account-2');
+  $('settingsOpen').onclick = () => { $('settingsOverlay').hidden = false; };
+  $('settingsClose').onclick = () => { $('settingsOverlay').hidden = true; };
+  $('settingsOverlay').onclick = (e) => { if (e.target === $('settingsOverlay')) $('settingsOverlay').hidden = true; };
+  $('openBothAccounts').onchange = () => ipcRenderer.send('setOpenBothAccounts', $('openBothAccounts').checked);
+  $('reloadInterval').onchange = () => ipcRenderer.send('setReloadInterval', $('reloadInterval').value);
+  $('bonusInterval').onchange = () => ipcRenderer.send('setBonusCheckInterval', $('bonusInterval').value);
+  $('keepAwake').onchange = () => ipcRenderer.send('setKeepAwake', $('keepAwake').checked);
+  $('accountSelect').onchange = () => ipcRenderer.send('setActiveAccount', $('accountSelect').value);
+  $('startAll').onclick = () => ipcRenderer.send('startAll');
+  $('pauseAll').onclick = () => ipcRenderer.send('pauseAll');
+  $('showAll').onclick = () => ipcRenderer.send('showAll');
+  $('autoReload').onchange = () => ipcRenderer.send('setAutoReload', $('autoReload').checked);
+  $('clearLog').onclick = () => ipcRenderer.send('clearLog');
+  $('openData').onclick = () => ipcRenderer.send('openData');
+
+  function btn(text, cls, fn) {
+    const b = document.createElement('button');
+    b.className = 'btn ' + cls; b.textContent = text; b.onclick = fn;
+    return b;
+  }
+
+  function channelPointsTotal(stream) {
+    return Object.values(stream.accounts || {}).reduce((sum, account) => sum + (Number(account.sessionPoints) || 0), 0);
+  }
+
+  function renderLeaderboard(streams) {
+    const host = $('leaderboard');
+    host.innerHTML = '';
+    const ranked = (streams || []).map((stream) => ({
+      name: stream.name,
+      key: String(stream.name || '').toLowerCase(),
+      total: channelPointsTotal(stream),
+      a1: Number(stream.accounts && stream.accounts['account-1'] && stream.accounts['account-1'].sessionPoints) || 0,
+      a2: Number(stream.accounts && stream.accounts['account-2'] && stream.accounts['account-2'].sessionPoints) || 0
+    })).sort((a, b) => b.total - a.total || a.name.localeCompare(b.name, 'de'));
+    if (!ranked.length) {
+      host.innerHTML = '<div class="empty-rank">Sobald Punkte gesammelt werden, erscheint hier dein Ranking.</div>';
+      return;
+    }
+    const max = Math.max(1, ranked[0].total);
+    ranked.slice(0, 8).forEach((entry, index) => {
+      const row = document.createElement('div');
+      row.className = 'rank-row';
+      row.dataset.channel = entry.key;
+      const number = document.createElement('div');
+      number.className = 'rank-number'; number.textContent = String(index + 1);
+      const main = document.createElement('div'); main.className = 'rank-main';
+      const name = document.createElement('div'); name.className = 'rank-name'; name.textContent = entry.name;
+      const accounts = document.createElement('div'); accounts.className = 'rank-accounts';
+      accounts.textContent = 'A1 +' + fmt(entry.a1) + ' · A2 +' + fmt(entry.a2);
+      main.append(name, accounts);
+      const track = document.createElement('div'); track.className = 'rank-track';
+      const fill = document.createElement('span'); fill.style.width = Math.max(2, (entry.total / max) * 100) + '%'; track.appendChild(fill);
+      const points = document.createElement('div'); points.className = 'rank-points';
+      points.textContent = '+' + fmt(entry.total);
+      const unit = document.createElement('small'); unit.textContent = ' PUNKTE'; points.appendChild(unit);
+      row.append(number, main, track, points);
+      host.appendChild(row);
+    });
+  }
+
+  function animatePointGain(channelKey, delta) {
+    const source = Array.from($('list').querySelectorAll('.item')).find((el) => el.dataset.channel === channelKey);
+    const target = Array.from($('leaderboard').querySelectorAll('.rank-row')).find((el) => el.dataset.channel === channelKey);
+    if (!source) return;
+    const from = source.getBoundingClientRect();
+    const to = target ? target.getBoundingClientRect() : $('leaderboard').getBoundingClientRect();
+    const chip = document.createElement('div');
+    chip.className = 'points-fly';
+    chip.textContent = '+' + fmt(delta) + ' Punkte';
+    const startX = from.left + Math.min(from.width - 80, 190);
+    const startY = from.top + Math.min(from.height - 18, 30);
+    chip.style.left = startX + 'px';
+    chip.style.top = startY + 'px';
+    document.body.appendChild(chip);
+    const endX = to.left + Math.max(10, Math.min(to.width - 90, to.width * .72));
+    const endY = to.top + Math.max(4, to.height / 2);
+    const dx = endX - startX;
+    const dy = endY - startY;
+    if (typeof chip.animate === 'function') {
+      const animation = chip.animate([
+        { transform: 'translate(0,0) scale(1)', opacity: 0, offset: 0 },
+        { transform: 'translate(0,-12px) scale(1.06)', opacity: 1, offset: .16 },
+        { transform: 'translate(' + (dx * .58) + 'px,' + (dy * .58 - 24) + 'px) scale(.9)', opacity: 1, offset: .72 },
+        { transform: 'translate(' + dx + 'px,' + dy + 'px) scale(.52)', opacity: 0, offset: 1 }
+      ], { duration: 1050, easing: 'cubic-bezier(.2,.8,.2,1)' });
+      animation.onfinish = () => chip.remove();
+    } else {
+      setTimeout(() => chip.remove(), 1100);
+    }
+    if (target) {
+      target.classList.remove('gain');
+      void target.offsetWidth;
+      target.classList.add('gain');
+      setTimeout(() => target.classList.remove('gain'), 750);
+    }
+  }
+
+  ipcRenderer.on('state', (_e, st) => {
+    $('sTotal').textContent = fmt(st.stats.total);
+    $('sTotalC').textContent = 'Bonus: ' + fmt(st.stats.bonusTotal) + ' · Watch: ' + fmt(st.stats.watchTotal) + ' · Streak: ' + fmt(st.stats.streakTotal);
+    $('sToday').textContent = fmt(st.stats.today);
+    $('sTodayC').textContent = 'Boni: ' + fmt(st.stats.todayClaims) + ' · geschätzt';
+    $('sWeek').textContent = fmt(st.stats.week);
+    $('sWeekC').textContent = 'Boni: ' + fmt(st.stats.weekClaims) + ' · geschätzt';
+    const settings = st.settings || {};
+    $('autoReload').checked = !!settings.autoReload;
+    $('openBothAccounts').checked = settings.openStreamsInBothAccounts !== false;
+    $('reloadInterval').value = String(settings.reloadIntervalMinutes || 20);
+    $('bonusInterval').value = String(settings.bonusCheckSeconds || 5);
+    $('keepAwake').checked = settings.keepAwake !== false;
+    $('modeHint').textContent = settings.openStreamsInBothAccounts !== false
+      ? 'Doppelbetrieb ist aktiv: Jeder neue Kanal wird in zwei getrennten Twitch-Sessions geöffnet.'
+      : 'Einzelbetrieb ist aktiv: Neue Kanäle werden nur dem oben ausgewählten Account zugeordnet.';
+    if (st.selectedAccountId && $('accountSelect').value !== st.selectedAccountId) $('accountSelect').value = st.selectedAccountId;
+    $('dataFile').textContent = 'Daten gespeichert in: ' + st.dataFile;
+
+    const pointGains = [];
+    for (const stream of (st.streams || [])) {
+      const key = String(stream.name || '').toLowerCase();
+      const total = channelPointsTotal(stream);
+      if (firstStateReceived && previousChannelTotals.has(key)) {
+        const previous = previousChannelTotals.get(key);
+        if (total > previous) pointGains.push({ key, delta: total - previous });
+      }
+      previousChannelTotals.set(key, total);
+    }
+
+    const list = $('list');
+    list.innerHTML = '';
+    if (st.streams.length === 0) {
+      list.innerHTML = '<div class="empty">Noch keine Streams. Trage oben einen Twitch-Kanal ein, um loszulegen.</div>';
+    }
+    for (const s of st.streams) {
+      const d = document.createElement('div');
+      d.className = 'item';
+      d.dataset.channel = String(s.name || '').toLowerCase();
+
+      const info = document.createElement('div');
+      info.className = 'channel-info';
+      const name = document.createElement('span');
+      name.className = 'name'; name.textContent = s.name;
+      info.append(name);
+
+      const metrics = document.createElement('div');
+      metrics.className = 'channel-metrics account-lines';
+      const statusLabels = { live: 'LIVE', offline: 'OFFLINE', checking: 'PRÜFE…', unknown: 'STATUS UNKLAR' };
+      for (const account of (st.accounts || [])) {
+        const a = s.accounts && s.accounts[account.id];
+        if (!a) continue;
+        const line = document.createElement('div'); line.className = 'account-line';
+        const accountLabel = document.createElement('span'); accountLabel.className = 'account-label'; accountLabel.textContent = account.name;
+        const status = document.createElement('span');
+        const statusKey = ['live', 'offline', 'checking', 'unknown'].includes(a.liveStatus) ? a.liveStatus : 'unknown';
+        status.className = 'live-status ' + statusKey; status.textContent = statusLabels[statusKey] || 'STATUS UNKLAR';
+        const balance = Number.isInteger(a.channelPoints)
+          ? fmt(a.channelPoints) + ' Kanalpunkte'
+          : (a.channelPointsStatus === 'unavailable' ? 'Kanalpunkte nicht erkannt' : 'Kanalpunkte werden gelesen…');
+        const details = document.createElement('span'); details.className = 'account-details';
+        details.textContent = balance + '   ·   Sitzung ' + fmt(a.sessionPoints || 0) + ' Punkte';
+        line.append(accountLabel, status, details);
+        line.title = 'Getrennte Twitch-Session. Letzter Kanalpunktestand: ' +
+          (a.channelPointsCheckedAt ? new Date(a.channelPointsCheckedAt).toLocaleString('de-DE') : 'noch nicht gelesen') +
+          '. Sitzungszuwachs ist eine Schätzung.';
+        metrics.appendChild(line);
+      }
+      info.append(metrics);
+
+      const actions = document.createElement('div'); actions.className = 'channel-actions';
+      actions.append(
+        s.paused ? btn('▶ Start', 'btn-green', () => ipcRenderer.send('toggle', s.id))
+                 : btn('Ⅱ Pause', 'btn-orange', () => ipcRenderer.send('toggle', s.id)),
+        btn('▣ Anzeigen', 'btn-quiet', () => ipcRenderer.send('show', s.id)),
+        btn('✕ Entfernen', 'btn-red', () => ipcRenderer.send('remove', s.id))
+      );
+      d.append(info, actions);
+      list.appendChild(d);
+    }
+
+    renderLeaderboard(st.streams || []);
+    if (firstStateReceived) pointGains.forEach((gain) => animatePointGain(gain.key, gain.delta));
+    firstStateReceived = true;
+
+    const logEl = $('log');
+    logEl.innerHTML = '';
+    if (st.log.length === 0) logEl.innerHTML = '<div class="empty">Noch keine Ereignisse.</div>';
+    for (const l of st.log) {
+      const row = document.createElement('div');
+      const message = String(l.msg || '');
+      const isProblem = /(\bfehler\b|\berror\b|fehlgeschlagen|ohne wirkung|problem|konnte nicht|nicht eindeutig|nicht geladen|übersprungen)/i.test(message);
+      row.className = isProblem ? 'log-row problem' : 'log-row';
+      const t = document.createElement('span'); t.className = 't'; t.textContent = new Date(l.t).toLocaleString('de-DE');
+      const m = document.createElement('span'); m.textContent = (isProblem ? '⚠ ' : '') + message;
+      row.append(t, m); logEl.appendChild(row);
+    }
+  });
+</script></body></html>`;
+
+// ---------- Start ----------
+function openLoginWindow(accountId = selectedAccountId) {
+  const account = ACCOUNTS.find(a => a.id === accountId) || ACCOUNTS[0];
+  const existing = loginWins.get(account.id);
+  if (existing && !existing.isDestroyed()) {
+    existing.show();
+    existing.focus();
+    return;
+  }
+  const win = new BrowserWindow({
+    width: 500, height: 700,
+    title: 'Bei Twitch einloggen – ' + account.name,
+    webPreferences: { partition: getAccountPartition(account.id) }
+  });
+  loginWins.set(account.id, win);
+  win.setMenuBarVisibility(false);
+  win.on('closed', () => {
+    const timer = loginAssistTimers.get(account.id);
+    if (timer) clearInterval(timer);
+    loginAssistTimers.delete(account.id);
+    if (loginWins.get(account.id) === win) loginWins.delete(account.id);
+  });
+  const timer = startPageAssistant(win, 'Twitch-Login (' + account.name + ')');
+  loginAssistTimers.set(account.id, timer);
+  win.webContents.on('did-fail-load', (_event, code, description) => {
+    if (code !== -3) log('Twitch-Login (' + account.name + ') konnte nicht geladen werden: ' + description);
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'allow' }));
+  win.loadURL('https://www.twitch.tv/login').catch(error => {
+    log('Twitch-Login (' + account.name + ') konnte nicht geöffnet werden: ' + error.message);
+  });
+  win.show();
+  win.focus();
+  log('Twitch-Loginfenster für ' + account.name + ' geöffnet.');
+}
+app.whenReady().then(() => {
+  // Electron-Pfade erst nach app.whenReady() abfragen.
+  DATA_FILE = path.join(app.getPath('userData'), 'twitch-claimer-data.json');
+  loadData();
+
+  // Standby während der gesamten Programmlaufzeit verhindern; Display darf ausgehen.
+  const keepAwakeActive = data.settings.keepAwake !== false ? startKeepAwake() : false;
+
+  // IPC vor dem Laden der Oberfläche registrieren.
+  ipcMain.handle('add', (_e, input, accountId) => addStream(input, false, false, accountId));
+  ipcMain.on('remove', (_e, id) => removeStream(id));
+  ipcMain.on('show', (_e, id) => {
+    showChannelStreams(id);
+  });
+  ipcMain.on('toggle', (_e, id) => toggleChannelStreams(id));
+  ipcMain.on('startAll', () => {
+    for (const s of streams.values()) setPaused(s, false);
+    log('Alle Bonus-Prüfungen gestartet');
+  });
+  ipcMain.on('pauseAll', () => {
+    for (const s of streams.values()) setPaused(s, true);
+    log('Alle Bonus-Prüfungen pausiert');
+  });
+  ipcMain.on('showAll', () => { showAllLiveStreams(); });
+  ipcMain.on('setAutoReload', (_e, enabled) => setAutoReload(enabled));
+  ipcMain.on('setOpenBothAccounts', (_e, enabled) => setOpenStreamsInBothAccounts(enabled));
+  ipcMain.on('setReloadInterval', (_e, minutes) => setReloadInterval(minutes));
+  ipcMain.on('setBonusCheckInterval', (_e, seconds) => setBonusCheckInterval(seconds));
+  ipcMain.on('setKeepAwake', (_e, enabled) => setKeepAwakeEnabled(enabled));
+  ipcMain.on('setMultiplier', (_e, id, multiplier) => {
+    const s = streams.get(id);
+    if (!s) return;
+    const value = Number(multiplier);
+    if (![1, 1.2, 1.4, 2].includes(value)) return;
+    data.watchMultipliers[channelKeyFromStream(s)] = value;
+    log('Watch-Punkte-Faktor für ' + nameFromUrl(s.url) + ' auf ' + value.toFixed(1) + 'x gesetzt.');
+  });
+  ipcMain.on('clearLog', () => { data.log = []; saveData(); sendState(); });
+  ipcMain.on('openData', () => {
+    saveData();
+    shell.showItemInFolder(DATA_FILE);
+  });
+  ipcMain.on('login', (_e, accountId) => openLoginWindow(accountId));
+  ipcMain.on('setActiveAccount', (_e, accountId) => {
+    if (!ACCOUNTS.some(a => a.id === accountId)) return;
+    selectedAccountId = accountId;
+    saveData();
+    sendState();
+  });
+
+  mainWin = new BrowserWindow({
+    width: 1220,
+    height: 940,
+    minWidth: 960,
+    minHeight: 700,
+    title: 'Twitch Claimer 1.6.0 · Nebula Dashboard',
+    show: false,
+    webPreferences: { nodeIntegration: true, contextIsolation: false }
+  });
+  mainWin.setMenuBarVisibility(false);
+  mainWin.once('ready-to-show', () => {
+    if (mainWin && !mainWin.isDestroyed()) mainWin.show();
+  });
+  mainWin.on('closed', () => { mainWin = null; app.quit(); });
+  mainWin.webContents.on('did-finish-load', sendState);
+  mainWin.webContents.on('render-process-gone', (_event, details) => {
+    console.error('Oberfläche beendet:', details.reason || 'unbekannt');
+  });
+  mainWin.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(HTML)).catch((error) => {
+    console.error('Oberfläche konnte nicht geladen werden:', error);
+  });
+
+  // Gespeicherte Stream-Fenster aus der JSON-Datei wiederherstellen.
+  const saved = data.streams.slice();
+  for (const item of saved) {
+    const result = addStreamForAccount(item.url, !!item.paused, true, item.accountId || DEFAULT_ACCOUNT_ID);
+    if (!result.ok) log('Gespeicherter Stream übersprungen: ' + (item.url || 'unbekannt'));
+  }
+  saveData();
+  startAutoReloadTimer();
+  startOfflineRetryTimer();
+  log('Programm gestartet, ' + streams.size + ' Stream(s) wiederhergestellt. Offline-Schutz: 5 eindeutige Bestätigungen über mindestens 2 Minuten erforderlich.');
+  if (data.settings.keepAwake === false) {
+    log('PC-Wachhalten ist in den Einstellungen ausgeschaltet.');
+  } else if (keepAwakeActive) {
+    log('Standby-Schutz ist aktiv: Der PC geht während Twitch Claimer läuft nicht automatisch in den Energiesparmodus. Der Bildschirm darf ausgehen.');
+  } else {
+    log('FEHLER: Standby-Schutz konnte nicht aktiviert werden. Windows-Energiespareinstellungen bitte prüfen.');
+  }
+  if (data.settings.autoReload) log('Automatischer Seiten-Reload ist aktiv (alle ' + (Number(data.settings.reloadIntervalMinutes) || 20) + ' Minuten).');
+}).catch((error) => {
+  console.error('Twitch Claimer konnte nicht gestartet werden:', error);
+  app.quit();
+});
+
+app.on('before-quit', () => {
+  quitting = true;
+  // Standby-Schutz sofort freigeben: Windows verwendet danach wieder die
+  // normalen Energieeinstellungen des Nutzers.
+  stopKeepAwake();
+  stopAutoReloadTimer();
+  if (offlineRetryTimer) { clearInterval(offlineRetryTimer); offlineRetryTimer = null; }
+  saveData();
+  for (const s of streams.values()) {
+    if (hasStreamWindow(s)) {
+      const win = s.win;
+      s.win = null;
+      stopStreamWindowTimers(s, win);
+      if (!win.isDestroyed()) win.destroy();
+    }
+  }
+  streams.clear();
+  for (const timer of loginAssistTimers.values()) clearInterval(timer);
+  loginAssistTimers.clear();
+  for (const win of loginWins.values()) {
+    if (win && !win.isDestroyed()) win.destroy();
+  }
+  loginWins.clear();
+});
+
+app.on('window-all-closed', () => app.quit());
