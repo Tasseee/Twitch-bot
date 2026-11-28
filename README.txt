@@ -147,6 +147,27 @@ TROUBLESHOOTING
 - If a Twitch page appears logged out, use the login button for that account.
 
 
+PERFORMANCE / RESOURCE SAVING
+- Twitch stream windows use Chromium background throttling while minimized/hidden.
+  The main-process checks continue, but Twitch's background page rendering may
+  update more slowly than a visible window.
+- The bonus chest check defaults to 15 seconds. The selectable intervals are
+  10, 15, and 30 seconds; older saved 5-second settings are migrated to 15.
+- Giveaway chat capture is polled every 5 seconds; incoming chat rows are still
+  collected by a MutationObserver in the Twitch page.
+- Live-status checks are spaced at 60 seconds, and the inspection queue waits
+  1.8 seconds between stream windows.
+- Cookie/player helper checks run every 30 seconds.
+- Local watch-time accounting uses a 30-second main-process timer instead of
+  10-second timer ticks.
+- Unchanged Channel Points readings no longer trigger a full dashboard redraw.
+- These changes reduce repeated background work. They do not unload Twitch
+  pages: memory use still depends heavily on the number of open stream windows.
+  Dual-account mode opens one Twitch page per account for each channel.
+- If a giveaway/chat reaction seems too slow or a hidden Twitch page stops
+  updating, bring that stream window forward. A real Windows/Twitch measurement
+  is still needed to compare CPU/RAM before and after the changes.
+
 UI / POINT RANKING
 - The ranking is based on the verified sessionPoints values for Account 1 + Account 2 per channel.
 - Twitch channel balance is still displayed separately and is not used as earned-session ranking.
