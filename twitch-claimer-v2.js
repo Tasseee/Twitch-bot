@@ -117,6 +117,16 @@ function loadData() {
       ])
     );
     data.watchState = migrateAccountKeys(d.watchState);
+    // Ein App-Neustart beendet die vorherige lokale LIVE-Zeitmessung.
+    // Auf Twitch-Balance prüfen wir ab dem nächsten geladenen Stream neu.
+    for (const state of Object.values(data.watchState)) {
+      if (!state || typeof state !== 'object') continue;
+      state.currentSessionStartedAt = null;
+      state.currentSessionWatchMs = 0;
+      state.currentSessionCreditedBlocks = 0;
+      state.currentSessionQualified = false;
+      state.sessionStreakEligible = false;
+    }
     data.watchMultipliers = migrateAccountKeys(d.watchMultipliers);
     data.log = Array.isArray(d.log) ? d.log : [];
     const savedSettings = d.settings && typeof d.settings === 'object' ? d.settings : {};
@@ -281,10 +291,12 @@ function startWatchSession(s) {
     state.currentSessionWatchMs = 0;
     state.currentSessionCreditedBlocks = 0;
     state.currentSessionQualified = false;
-    state.sessionStreakEligible = !!(
-      state.streakCount > 0 && state.lastQualifiedEndAt &&
-      now - state.lastQualifiedEndAt >= WATCH_STREAK_MIN_GAP_MS
-    );
+    state.sessionStreakEligible = false;
+    // Jede neue LIVE-Sitzung bekommt einen frischen Twitch-Balance-Ausgangspunkt.
+    s.lastObservedChannelPoints = null;
+    s.lastObservedChannelPointsAt = null;
+    s.pendingWatchPointsMinutes = 0;
+    s.pendingWatchPointsCheck = false;
     saveData();
   }
   s.watchLastTickAt = now;
@@ -365,6 +377,8 @@ function finishWatchSession(s) {
   state.currentSessionQualified = false;
   state.sessionStreakEligible = false;
   s.watchLastTickAt = null;
+  s.pendingWatchPointsMinutes = 0;
+  s.pendingWatchPointsCheck = false;
   saveData();
   sendState();
 }
