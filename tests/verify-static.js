@@ -117,5 +117,30 @@ check('The renderer receives public connection state, not token records', () => 
   assert.doesNotMatch(stateCode, /accessTokenEncrypted|refreshTokenEncrypted/);
 });
 
+check('The API path keeps a browser window for chat-echo fallback', () => {
+  const start = source.indexOf('async function submitGiveawayEntry');
+  const end = source.indexOf('function enqueueGiveawaySubmission', start);
+  assert.ok(start >= 0 && end > start, 'Could not isolate Giveaway submission');
+  assert.match(source.slice(start, end), /ensureGiveawayStreamWindow\(round\.channel,\s*accountId\)/);
+});
+
+check('EventSub only runs while Giveaway monitoring is enabled', () => {
+  assert.match(source, /async function startEventSubSocket[\s\S]{0,180}if \(!data\.settings\.giveaway \|\| !data\.settings\.giveaway\.enabled\) return false/);
+});
+
+check('OAuth loopback listener uses the same localhost host as its redirect', () => {
+  assert.match(source, /server\.listen\(TWITCH_API_OAUTH_PORT,\s*'localhost'/);
+  assert.match(source, /request\.method !== 'GET'/);
+});
+
+check('Disconnect closes the active and any replacing EventSub socket', () => {
+  const start = source.indexOf('function stopEventSubSocket');
+  const end = source.indexOf('function disconnectTwitchApiAccount', start);
+  assert.ok(start >= 0 && end > start, 'Could not isolate EventSub shutdown');
+  const shutdown = source.slice(start, end);
+  assert.match(shutdown, /client\.previousClient\.socket\.close\(\)/);
+  assert.match(shutdown, /client\.socket\.close\(\)/);
+});
+
 console.log('PASS: ' + checks.length + ' static checks');
 for (const name of checks) console.log('  ✓ ' + name);
