@@ -20,7 +20,7 @@ WHAT CHANGED IN 1.7.0
 - If a channel already exists on one account, adding it creates only the
   missing account entry instead of making a duplicate.
 - A settings window is available from the main screen.
-- Session points are ranked by channel in the top-8 leaderboard, with account 1 and account 2 values shown separately.
+- Balance-verified session point increases are ranked by channel in the top-8 leaderboard, with Account 1 and Account 2 values shown separately.
 - Newly detected session-point gains animate from the channel card into the leaderboard.
 - System respects reduced-motion preferences when available.
 
@@ -119,7 +119,7 @@ REAL TWITCH POINTS VERIFICATION
 
 OTHER BEHAVIOUR
 - Stream windows are kept minimized/in the taskbar after opening.
-- Account statistics and local watch-time estimates are separated.
+- Account statistics are separate per Twitch login. Points shown as collected are only those confirmed by an observed Twitch balance increase; local LIVE-time measurements are shown separately.
 - Ads and uncertain player states are not treated as confirmed OFFLINE states.
 - One account confirming OFFLINE closes the same channel tab in the other account too. A single OFFLINE signal is not enough; five checks spanning at least two minutes are still required.
 - When either account positively detects LIVE, the status is synchronized to the other account and a missing partner window is reopened.
