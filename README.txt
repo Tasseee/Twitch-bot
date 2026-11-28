@@ -91,7 +91,8 @@ DATA AND COMPATIBILITY
 
 - After every bonus-chest click, the app reads the Twitch channel-points balance
   immediately before the click and checks the new balance up to six times after
-  the chest disappears. The +50 claim/statistic is recorded only when Twitch
+  every click attempt, even if the chest button remains visible. The +50
+  claim/statistic is recorded only when Twitch
   visibly confirms an increase of at least 50 points. If the balance cannot
   confirm it, the log says so and no 50-point claim is added.
 
