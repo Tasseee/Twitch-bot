@@ -1,4 +1,4 @@
-// Twitch Claimer 1.9.3 - Nebula Dashboard fuer zwei Accounts
+// Twitch Claimer 1.9.4 - Nebula Dashboard fuer zwei Accounts
 // Start: npx electron twitch-claimer-v2.js
 
 const { app, BrowserWindow, ipcMain, shell, powerSaveBlocker, clipboard, dialog, Notification } = require('electron');
@@ -2938,7 +2938,7 @@ function setAutoReload(enabled) {
 
 // ---------- Oberfläche (HTML) ----------
 const HTML = `<!DOCTYPE html>
-<html lang="de"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Twitch Claimer 1.9.3</title>
+<html lang="de"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Twitch Claimer 1.9.4</title>
 <style>
   :root {
     color-scheme: dark;
@@ -2981,6 +2981,50 @@ const HTML = `<!DOCTYPE html>
   }
   .brand h1 { margin: 0; font-size: clamp(22px, 3vw, 29px); letter-spacing: -.8px; line-height: 1.12; }
   .brand p { margin: 5px 0 0; color: var(--muted); font-size: 12px; letter-spacing: .2px; }
+  .brand .secret-game-trigger { cursor: pointer; user-select: none; }
+  .brand .secret-game-trigger:focus-visible { outline: 2px solid rgba(167,139,250,.8); outline-offset: 6px; border-radius: 4px; }
+  .mini-game-backdrop { z-index: 10020; }
+  .mini-game-panel {
+    width: min(610px, 100%); max-height: 92vh; overflow: auto; padding: 21px;
+    border: 1px solid rgba(167,139,250,.34); border-radius: 19px;
+    background: radial-gradient(ellipse at 50% 0%,rgba(124,58,237,.18),transparent 52%),linear-gradient(145deg,#171d30,#0c1222);
+    box-shadow: 0 28px 95px rgba(0,0,0,.68),0 0 42px rgba(124,58,237,.14);
+  }
+  .mini-game-head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:15px; }
+  .mini-game-head h2 { margin:0; font-size:18px; letter-spacing:-.3px; }
+  .mini-game-head p { margin:4px 0 0; color:#8792af; font-size:10px; }
+  .mini-game-hud { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin-bottom:12px; }
+  .mini-game-stat { padding:10px 12px; border:1px solid rgba(153,167,208,.12); border-radius:11px; background:rgba(7,12,24,.58); }
+  .mini-game-stat span { display:block; color:#8995b2; font-size:9px; font-weight:800; letter-spacing:.6px; text-transform:uppercase; }
+  .mini-game-stat strong { display:block; margin-top:5px; color:#e7eaff; font-size:22px; font-weight:950; font-variant-numeric:tabular-nums; }
+  .mini-game-arena {
+    position:relative; height:310px; overflow:hidden; border:1px solid rgba(167,139,250,.22);
+    border-radius:15px; background:
+      radial-gradient(circle at 18% 24%,rgba(103,232,249,.12) 0 2px,transparent 3px),
+      radial-gradient(circle at 77% 18%,rgba(196,181,253,.20) 0 2px,transparent 3px),
+      radial-gradient(circle at 42% 76%,rgba(103,232,249,.14) 0 2px,transparent 3px),
+      radial-gradient(ellipse at 50% 50%,rgba(37,48,88,.78),rgba(7,11,24,.98));
+    background-size:100% 100%;
+  }
+  .mini-game-target {
+    position:absolute; z-index:2; width:58px; height:58px; display:grid; place-items:center;
+    padding:0; border:1px solid rgba(224,231,255,.62); border-radius:50%;
+    background:radial-gradient(circle at 35% 28%,#f0abfc,#8b5cf6 55%,#4f46e5);
+    color:#fff; font-size:30px; line-height:1;
+    box-shadow:0 0 0 6px rgba(167,139,250,.10),0 0 28px rgba(167,139,250,.55),inset 0 1px 5px rgba(255,255,255,.5);
+    animation:miniStarPop .16s ease-out both;
+  }
+  .mini-game-target[hidden],.mini-game-ready[hidden] { display:none; }
+  .mini-game-ready {
+    position:absolute; z-index:3; inset:0; display:flex; flex-direction:column; align-items:center;
+    justify-content:center; gap:9px; padding:20px; text-align:center; background:rgba(5,9,20,.78);
+  }
+  .mini-game-ready .ready-star { color:#c4b5fd; font-size:42px; filter:drop-shadow(0 0 18px rgba(167,139,250,.6)); }
+  .mini-game-ready h3 { margin:0; color:#f1f3ff; font-size:21px; }
+  .mini-game-ready p { max-width:370px; margin:0 0 5px; color:#aab4ce; font-size:11px; line-height:1.55; }
+  .mini-game-footer { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-top:12px; color:#8995b2; font-size:10px; }
+  @keyframes miniStarPop { from { opacity:.2; transform:scale(.55); } to { opacity:1; transform:scale(1); } }
+  @media(max-width:540px) { .mini-game-panel { padding:15px; } .mini-game-arena { height:260px; } .mini-game-stat { padding:8px; } .mini-game-stat strong { font-size:19px; } }
   .header-pill { display: inline-flex; align-items: center; gap: 9px; padding: 9px 13px; border: 1px solid var(--line); border-radius: 999px; background: rgba(17, 22, 38, .8); color: #c4cce2; font-size: 11px; font-weight: 800; letter-spacing: 1.05px; white-space: nowrap; }
   .header-pill .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 0 rgba(74,222,128,.55); animation: pulseDot 1.9s infinite; }
   .stats-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 13px; margin-bottom: 15px; }
@@ -3240,7 +3284,7 @@ const HTML = `<!DOCTYPE html>
   <header class="hero">
     <div class="brand">
       <div class="brand-mark">TC</div>
-      <div><h1>Twitch Claimer</h1><p>NEBULA DASHBOARD · 2 GETRENNTE ACCOUNTS</p></div>
+      <div><h1 id="secretGameTrigger" class="secret-game-trigger" role="button" tabindex="0" aria-label="Twitch Claimer">Twitch Claimer</h1><p>NEBULA DASHBOARD · 2 GETRENNTE ACCOUNTS</p></div>
     </div>
     <div class="header-pill"><span class="pulse"></span> MONITORING AKTIV</div>
   </header>
@@ -3450,12 +3494,160 @@ const HTML = `<!DOCTYPE html>
   </div>
 </div>
 
+<div id="miniGameOverlay" class="modal-backdrop mini-game-backdrop" hidden>
+  <section class="mini-game-panel" role="dialog" aria-modal="true" aria-labelledby="miniGameTitle">
+    <div class="mini-game-head">
+      <div><h2 id="miniGameTitle">✦ Nebula Star Catch</h2><p>Das geheime Twitch-Claimer-Minispiel</p></div>
+      <button class="btn btn-quiet" id="miniGameClose" type="button">Schließen</button>
+    </div>
+    <div class="mini-game-hud">
+      <div class="mini-game-stat"><span>Zeit</span><strong id="miniGameTime">30</strong></div>
+      <div class="mini-game-stat"><span>Sterne</span><strong id="miniGameScore">0</strong></div>
+      <div class="mini-game-stat"><span>Rekord</span><strong id="miniGameBest">0</strong></div>
+    </div>
+    <div class="mini-game-arena" id="miniGameArena" aria-label="Spielfeld zum Sternefangen">
+      <button class="mini-game-target" id="miniGameTarget" type="button" aria-label="Stern fangen" hidden>✦</button>
+      <div class="mini-game-ready" id="miniGameReady">
+        <div class="ready-star">✦</div>
+        <h3 id="miniGameHeadline">Bereit?</h3>
+        <p id="miniGameInstruction">Fange in 30 Sekunden so viele Sterne wie möglich. Der Stern springt nach jedem Treffer an eine neue Stelle.</p>
+        <button class="btn btn-primary" id="miniGameStartButton" type="button">Spiel starten</button>
+      </div>
+    </div>
+    <div class="mini-game-footer"><span>Nur klicken – keine Auswirkung auf Twitch oder deine Statistiken.</span><span>Rekord gilt für diese App-Sitzung</span></div>
+  </section>
+</div>
+
 <script>
   const { ipcRenderer } = require('electron');
   const $ = (id) => document.getElementById(id);
   const fmt = (n) => n.toLocaleString('de-DE');
   const previousChannelTotals = new Map();
   let firstStateReceived = false;
+
+  const MINI_GAME_DURATION_MS = 30000;
+  let secretTitleClicks = 0;
+  let secretTitleResetTimer = null;
+  let miniGameTimer = null;
+  let miniGameMoveTimer = null;
+  let miniGameEndsAt = 0;
+  let miniGameScore = 0;
+  let miniGameBestScore = 0;
+  let miniGameActive = false;
+
+  function clearMiniGameTimers() {
+    if (miniGameTimer) clearInterval(miniGameTimer);
+    if (miniGameMoveTimer) clearInterval(miniGameMoveTimer);
+    miniGameTimer = null;
+    miniGameMoveTimer = null;
+  }
+
+  function openMiniGame() {
+    clearMiniGameTimers();
+    miniGameActive = false;
+    $('miniGameOverlay').hidden = false;
+    $('miniGameReady').hidden = false;
+    $('miniGameTarget').hidden = true;
+    $('miniGameHeadline').textContent = 'Bereit?';
+    $('miniGameInstruction').textContent = 'Fange in 30 Sekunden so viele Sterne wie möglich. Der Stern springt nach jedem Treffer an eine neue Stelle.';
+    $('miniGameStartButton').textContent = 'Spiel starten';
+    $('miniGameTime').textContent = '30';
+    $('miniGameScore').textContent = '0';
+    $('miniGameBest').textContent = String(miniGameBestScore);
+    $('miniGameStartButton').focus();
+  }
+
+  function registerSecretTitleClick() {
+    secretTitleClicks += 1;
+    if (secretTitleResetTimer) clearTimeout(secretTitleResetTimer);
+    if (secretTitleClicks >= 5) {
+      secretTitleClicks = 0;
+      secretTitleResetTimer = null;
+      openMiniGame();
+      return;
+    }
+    secretTitleResetTimer = setTimeout(() => {
+      secretTitleClicks = 0;
+      secretTitleResetTimer = null;
+    }, 3500);
+  }
+
+  const secretGameTrigger = $('secretGameTrigger');
+  secretGameTrigger.addEventListener('click', registerSecretTitleClick);
+  secretGameTrigger.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      registerSecretTitleClick();
+    }
+  });
+
+  function moveMiniGameTarget() {
+    const arena = $('miniGameArena');
+    const target = $('miniGameTarget');
+    const maxX = Math.max(0, arena.clientWidth - target.offsetWidth - 18);
+    const maxY = Math.max(0, arena.clientHeight - target.offsetHeight - 18);
+    target.style.left = (9 + Math.random() * maxX) + 'px';
+    target.style.top = (9 + Math.random() * maxY) + 'px';
+    target.hidden = false;
+  }
+
+  function finishMiniGame() {
+    if (!miniGameActive) return;
+    miniGameActive = false;
+    clearMiniGameTimers();
+    $('miniGameTarget').hidden = true;
+    $('miniGameTime').textContent = '0';
+    $('miniGameHeadline').textContent = miniGameScore > 0 ? 'Stark gespielt!' : 'Zeit vorbei!';
+    $('miniGameInstruction').textContent = 'Du hast ' + miniGameScore + ' Sterne gefangen. Noch eine Runde?';
+    $('miniGameStartButton').textContent = 'Nochmal spielen';
+    $('miniGameBest').textContent = String(miniGameBestScore);
+    $('miniGameReady').hidden = false;
+    $('miniGameStartButton').focus();
+  }
+
+  function startMiniGame() {
+    clearMiniGameTimers();
+    miniGameScore = 0;
+    miniGameActive = true;
+    miniGameEndsAt = Date.now() + MINI_GAME_DURATION_MS;
+    $('miniGameScore').textContent = '0';
+    $('miniGameTime').textContent = '30';
+    $('miniGameReady').hidden = true;
+    moveMiniGameTarget();
+    miniGameTimer = setInterval(() => {
+      const remaining = Math.max(0, miniGameEndsAt - Date.now());
+      $('miniGameTime').textContent = String(Math.ceil(remaining / 1000));
+      if (remaining <= 0) finishMiniGame();
+    }, 100);
+    miniGameMoveTimer = setInterval(moveMiniGameTarget, 1150);
+  }
+
+  $('miniGameStartButton').addEventListener('click', startMiniGame);
+  $('miniGameTarget').addEventListener('click', (event) => {
+    event.stopPropagation();
+    if (!miniGameActive) return;
+    miniGameScore += 1;
+    miniGameBestScore = Math.max(miniGameBestScore, miniGameScore);
+    $('miniGameScore').textContent = String(miniGameScore);
+    $('miniGameBest').textContent = String(miniGameBestScore);
+    moveMiniGameTarget();
+  });
+
+  function closeMiniGame() {
+    clearMiniGameTimers();
+    miniGameActive = false;
+    $('miniGameTarget').hidden = true;
+    $('miniGameOverlay').hidden = true;
+  }
+
+  $('miniGameClose').addEventListener('click', closeMiniGame);
+  $('miniGameOverlay').addEventListener('click', (event) => {
+    if (event.target === $('miniGameOverlay')) closeMiniGame();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !$('miniGameOverlay').hidden) closeMiniGame();
+  });
+
 
   async function add() {
     const input = $('url').value.trim();
@@ -4108,7 +4300,7 @@ app.whenReady().then(() => {
     height: 940,
     minWidth: 960,
     minHeight: 700,
-    title: 'Twitch Claimer 1.9.3 · Nebula Dashboard',
+    title: 'Twitch Claimer 1.9.4 · Nebula Dashboard',
     show: false,
     webPreferences: { nodeIntegration: true, contextIsolation: false }
   });
