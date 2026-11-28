@@ -1,7 +1,7 @@
-TWITCH CLAIMER 1.6.0 - NEBULA DASHBOARD
+TWITCH CLAIMER 1.7.0 - NEBULA DASHBOARD
 ==================================================
 
-WHAT CHANGED IN 1.6.0
+WHAT CHANGED IN 1.7.0
 - Each Twitch channel appears only ONCE in the main list.
 - Account 1 and Account 2 have separate status, channel-point balance and session estimates on that row.
 - The Show button opens both account windows for that channel.
@@ -23,6 +23,32 @@ WHAT CHANGED IN 1.6.0
 - Session points are ranked by channel in the top-8 leaderboard, with account 1 and account 2 values shown separately.
 - Newly detected session-point gains animate from the channel card into the leaderboard.
 - System respects reduced-motion preferences when available.
+
+
+GIVEAWAY MONITOR (1.7.0)
+- The main overview includes Giveaway Monitor settings and per-account status.
+- Enter the exact Twitch login name for Account 1 and Account 2. Each name must
+  match the account currently signed in to that account's separate Twitch window.
+- Add participation phrases separated by commas (default: 15m, 100m, !join).
+- A phrase is detected when at least the configured number of different chat
+  usernames post that exact phrase within 45 seconds (default: 5).
+- When detected, the app attempts to post that phrase once in each configured
+  account's chat for that channel. It does not repeatedly retry a failed send.
+- The overview distinguishes a send attempt from an echo confirmed by the
+  configured account name appearing in chat.
+- A win alert requires a visible chat message containing the exact configured
+  Twitch username and a winner phrase such as "winner", "won", "gewonnen",
+  "Gewinner", "congratulations", or "Glückwunsch". This is a best-effort text
+  heuristic; channel-specific formats and image/overlay-only announcements
+  may not be recognized.
+- When a likely win is detected after participation, the app opens that
+  channel's stream window using the matching account session and shows a
+  dashboard popup with the matched account and participation word.
+- The Minecraft message is only prepared as an editable draft and can be
+  copied. The app does NOT send that Minecraft message.
+- Giveaway monitoring is disabled by default. Configure and save it in the
+  overview before enabling. Only use chat participation where the channel's
+  rules allow it. Twitch may change its chat page structure at any time.
 
 SETTINGS
 - Open new streams in both accounts (enabled by default).
