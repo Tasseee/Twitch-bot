@@ -1,12 +1,9 @@
-// Twitch Claimer 1.9.0 - Nebula Dashboard fuer zwei Accounts
+// Twitch Claimer 1.9.1 - Nebula Dashboard fuer zwei Accounts
 // Start: npx electron twitch-claimer-v2.js
 
-const { app, BrowserWindow, ipcMain, shell, powerSaveBlocker, clipboard, dialog, Notification, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, powerSaveBlocker, clipboard, dialog, Notification } = require('electron');
 const fs = require('fs');
 const path = require('path');
-const http = require('http');
-const https = require('https');
-const crypto = require('crypto');
 
 // ====== EINSTELLUNGEN ======
 const POINTS = 50;        // Punkte pro abgeholter Truhe (für die Statistik)
@@ -49,9 +46,6 @@ const DEFAULT_GIVEAWAY_SETTINGS = {
 const GIVEAWAY_CHAT_POLL_MS = 5000; // Chat-MutationObserver sammelt Nachrichten; Abfrage alle 5 Sekunden genügt
 const GIVEAWAY_ROUND_TTL_MS = 15 * 60 * 1000;
 const GIVEAWAY_SEND_GAP_MS = 2500; // Sendversuche über beide Accounts und Kanäle serialisieren.
-const TWITCH_API_REDIRECT_URI = 'http://localhost:41783/twitch-oauth-callback';
-const TWITCH_API_OAUTH_PORT = 41783;
-const TWITCH_CHAT_REQUIRED_SCOPES = ['user:read:chat', 'user:write:chat'];
 let giveawaySendQueue = Promise.resolve();
 let giveawayLastSendAt = 0;
 let giveawaySendQueuePending = 0;
@@ -65,7 +59,7 @@ const loginAssistTimers = new Map();
 let selectedAccountId = DEFAULT_ACCOUNT_ID;
 let powerSaveBlockerId = null;
 
-let data = { accounts: ACCOUNTS.map(a => ({ ...a })), selectedAccountId: DEFAULT_ACCOUNT_ID, streams: [], history: [], watchHistory: [], streakHistory: [], watchState: {}, watchMultipliers: {}, giveaways: [], twitchApiAuth: {}, log: [], settings: { autoReload: false, openStreamsInBothAccounts: true, reloadIntervalMinutes: 20, bonusCheckSeconds: DEFAULT_CHECK_SECONDS, keepAwake: true, desktopNotifications: true, automationMode:'balanced', giveaway: { ...DEFAULT_GIVEAWAY_SETTINGS, accountUsernames: { 'account-1':'', 'account-2':'' } } } };
+let data = { accounts: ACCOUNTS.map(a => ({ ...a })), selectedAccountId: DEFAULT_ACCOUNT_ID, streams: [], history: [], watchHistory: [], streakHistory: [], watchState: {}, watchMultipliers: {}, giveaways: [], log: [], settings: { autoReload: false, openStreamsInBothAccounts: true, reloadIntervalMinutes: 20, bonusCheckSeconds: DEFAULT_CHECK_SECONDS, keepAwake: true, desktopNotifications: true, automationMode:'balanced', giveaway: { ...DEFAULT_GIVEAWAY_SETTINGS, accountUsernames: { 'account-1':'', 'account-2':'' } } } };
 const streams = new Map(); // id -> { id, win, url, paused, timer, busy, liveStatus, statusTimer }
 let autoReloadTimer = null;
 let offlineRetryTimer = null;
@@ -88,10 +82,6 @@ let savedRevision = 0;
 let stateDebounceTimer = null;
 let statsCache = null;
 let statsCacheAt = 0;
-const eventSubClients = new Map();
-const eventSubReconnectTimers = new Map();
-const twitchOAuthCancelHandlers = new Map();
-let eventSubSyncTimer = null;
 const CHAT_CAPTURE_JS = "(function(){\n  const selector = '[data-a-target=\"chat-line-message\"]';\n  if (!document.body) return [];\n  let state = window.__tcGiveawayChatState;\n  if (!state) {\n    const queue = [];\n    const lastSignature = new WeakMap();\n    const readRow = row => {\n      if (!row) return null;\n      const user = row.querySelector('[data-a-target=\"chat-message-username\"]');\n      const body = row.querySelector('[data-a-target=\"chat-line-message-body\"]');\n      const username = String(user ? (user.innerText || user.textContent) : '').trim().replace(/^@/, '');\n      const message = String(body ? (body.innerText || body.textContent) : '').replace(/\\s+/g, ' ').trim();\n      return username && message ? { username, message } : null;\n    };\n    const remember = (row, emit) => {\n      if (!row || !row.matches || !row.matches(selector)) return;\n      const item = readRow(row);\n      if (!item) return;\n      const signature = item.username.toLowerCase() + '\\n' + item.message;\n      if (lastSignature.get(row) === signature) return;\n      lastSignature.set(row, signature);\n      if (emit) {\n        queue.push(item);\n        if (queue.length > 500) queue.splice(0, queue.length - 500);\n      }\n    };\n    const collect = (node, emit) => {\n      if (!node || node.nodeType !== 1) return;\n      if (node.matches && node.matches(selector)) remember(node, emit);\n      const parentRow = node.closest && node.closest(selector);\n      if (parentRow) remember(parentRow, emit);\n      if (node.querySelectorAll) node.querySelectorAll(selector).forEach(row => remember(row, emit));\n    };\n    document.querySelectorAll(selector).forEach(row => remember(row, false));\n    const observer = new MutationObserver(records => {\n      for (const record of records) {\n        const target = record.target && (record.target.nodeType === 1 ? record.target : record.target.parentElement);\n        const row = target && target.closest ? target.closest(selector) : null;\n        if (row) remember(row, true);\n        for (const node of record.addedNodes || []) collect(node, true);\n      }\n    });\n    observer.observe(document.body, { childList:true, subtree:true, characterData:true });\n    state = { queue, observer, lastSignature };\n    window.__tcGiveawayChatState = state;\n  }\n  return state.queue.splice(0, 200);\n})()";
 const GIVEAWAY_SEND_JS = "(async function(message, expectedUsername){\n  const readText = el => el ? String(el.isContentEditable ? (el.innerText || el.textContent || '') : (el.value || '')).replace(/\\u00a0/g, ' ').trim() : '';\n  const norm = value => String(value || '').replace(/\\s+/g, ' ').trim();\n  const visible = el => {\n    if (!el || !el.isConnected) return false;\n    const rect = el.getBoundingClientRect();\n    const style = window.getComputedStyle(el);\n    return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';\n  };\n  const hasEcho = () => [...document.querySelectorAll('[data-a-target=\"chat-line-message\"]')].slice(-100).some(row => {\n    const user = row.querySelector('[data-a-target=\"chat-message-username\"]');\n    const body = row.querySelector('[data-a-target=\"chat-line-message-body\"]');\n    const name = norm(user ? (user.innerText || user.textContent) : '').replace(/^@/, '').toLowerCase();\n    const text = norm(body ? (body.innerText || body.textContent) : '');\n    return name === String(expectedUsername || '').toLowerCase() && text === String(message || '');\n  });\n  const selectors = [\n    '[data-a-target=\"chat-input\"][contenteditable=\"true\"]',\n    '[data-a-target=\"chat-input\"] [contenteditable=\"true\"]',\n    'textarea[data-a-target=\"chat-input\"]',\n    'input[data-a-target=\"chat-input\"]',\n    '[role=\"textbox\"][contenteditable=\"true\"]'\n  ];\n  let input = null;\n  // Twitch rendert den Chat-Editor teils deutlich nach dem Seiten-Load.\n  // Deshalb begrenzt auf bis zu 7 Sekunden warten statt sofort abzubrechen.\n  for (let attempt = 0; attempt < 14 && !input; attempt++) {\n    for (const selector of selectors) {\n      input = [...document.querySelectorAll(selector)].find(el =>\n        visible(el) && (el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') &&\n        !el.disabled && el.getAttribute('aria-disabled') !== 'true'\n      );\n      if (input) break;\n    }\n    if (!input && attempt < 13) await new Promise(resolve => setTimeout(resolve, 500));\n  }\n  if (!input) return { ok:false, attempted:false, needsEnter:false, reason:'Twitch-Chat-Eingabefeld nicht gefunden oder nicht aktiv. Bitte Login und Chat prüfen.' };\n  try {\n    input.focus();\n    if (input.isContentEditable) {\n      const selection = window.getSelection();\n      const range = document.createRange();\n      range.selectNodeContents(input);\n      selection.removeAllRanges();\n      selection.addRange(range);\n      document.execCommand('delete', false, null);\n      document.execCommand('insertText', false, message);\n    } else {\n      const proto = input.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;\n      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;\n      if (setter) setter.call(input, message); else input.value = message;\n    }\n    input.dispatchEvent(new InputEvent('input', { bubbles:true, composed:true, inputType:'insertText', data:message }));\n    input.dispatchEvent(new Event('change', { bubbles:true }));\n    await new Promise(resolve => setTimeout(resolve, 350));\n    if (readText(input) !== message) {\n      return { ok:false, attempted:false, needsEnter:false, reason:'Twitch hat den Text nicht korrekt im Chat-Eingabefeld übernommen.' };\n    }\n    const form = input.closest('form');\n    const send = document.querySelector('[data-a-target=\"chat-send-button\"]') ||\n      (form && form.querySelector('button[type=\"submit\"],button:not([type])'));\n    if (!send || send.disabled || send.getAttribute('aria-disabled') === 'true') {\n      return { ok:false, attempted:false, needsEnter:true, reason:'Senden-Button fehlt oder ist deaktiviert; Enter-Fallback wird versucht.' };\n    }\n    send.click();\n    for (let attempt = 0; attempt < 8; attempt++) {\n      await new Promise(resolve => setTimeout(resolve, 350));\n      if (hasEcho()) return { ok:true, confirmed:true, attempted:true, method:'button-echo' };\n      if (readText(input) === '') return { ok:true, confirmed:false, attempted:true, method:'button' };\n    }\n    if (readText(input) === message) {\n      return { ok:false, confirmed:false, attempted:true, needsEnter:true, reason:'Button-Klick hat den Text nicht abgeschickt; Enter-Fallback wird versucht.' };\n    }\n    return { ok:true, confirmed:false, attempted:true, method:'button-pending' };\n  } catch (error) {\n    return { ok:false, attempted:false, needsEnter:true, reason:String(error && error.message || error) };\n  }\n})(__MESSAGE__, __USERNAME__)";
 const GIVEAWAY_VERIFY_JS = "(function(message, expectedUsername){\n  const selectors = [\n    '[data-a-target=\"chat-input\"][contenteditable=\"true\"]',\n    '[data-a-target=\"chat-input\"] [contenteditable=\"true\"]',\n    'textarea[data-a-target=\"chat-input\"]',\n    'input[data-a-target=\"chat-input\"]',\n    '[role=\"textbox\"][contenteditable=\"true\"]'\n  ];\n  let input = null;\n  for (const selector of selectors) {\n    input = [...document.querySelectorAll(selector)].find(el =>\n      el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'INPUT'\n    );\n    if (input) break;\n  }\n  const value = input ? String(input.isContentEditable ? (input.innerText || input.textContent || '') : (input.value || '')).replace(/\\u00a0/g, ' ').trim() : '';\n  const rows = [...document.querySelectorAll('[data-a-target=\"chat-line-message\"]')].slice(-100);\n  const echo = rows.some(row => {\n    const user = row.querySelector('[data-a-target=\"chat-message-username\"]');\n    const body = row.querySelector('[data-a-target=\"chat-line-message-body\"]');\n    const name = String(user ? (user.innerText || user.textContent) : '').trim().replace(/^@/, '').toLowerCase();\n    const text = String(body ? (body.innerText || body.textContent) : '').replace(/\\s+/g, ' ').trim();\n    return name === String(expectedUsername || '').toLowerCase() && text === String(message || '');\n  });\n  return { inputFound:!!input, inputEmpty:!!input && !value, echo };\n})(__MESSAGE__, __USERNAME__)";
@@ -174,8 +164,6 @@ function loadData() {
     }
     data.watchMultipliers = migrateAccountKeys(d.watchMultipliers);
     data.log = Array.isArray(d.log) ? d.log : [];
-    data.twitchApiAuth = d.twitchApiAuth && typeof d.twitchApiAuth === 'object' && !Array.isArray(d.twitchApiAuth)
-      ? { ...d.twitchApiAuth } : {};
 
     // Frühere Versionen konnten einen kurzfristigen 0→hoher-Kontostand-Sprung
     // irrtümlich als neue Punkte speichern. Eindeutig unplausible Einträge bleiben
@@ -226,10 +214,10 @@ function loadData() {
       keepAwake: savedSettings.keepAwake !== false,
       desktopNotifications: savedSettings.desktopNotifications !== false,
       automationMode:['responsive','balanced','energy'].includes(savedSettings.automationMode)
-        ? savedSettings.automationMode : 'balanced',
-      twitchApiClientId:/^[A-Za-z0-9]{10,80}$/.test(String(savedSettings.twitchApiClientId || ''))
-        ? String(savedSettings.twitchApiClientId) : ''
+        ? savedSettings.automationMode : 'balanced'
     };
+    // Alte API-Verbindungsdaten aus 1.9.0 werden nicht weiter übernommen.
+    delete data.settings.twitchApiClientId;
     const savedGiveaway = savedSettings.giveaway && typeof savedSettings.giveaway === 'object' ? savedSettings.giveaway : {};
     const savedUsernames = savedGiveaway.accountUsernames && typeof savedGiveaway.accountUsernames === 'object' ? savedGiveaway.accountUsernames : {};
     const cleanSavedName = name => /^[A-Za-z0-9_]{3,25}$/.test(String(name || '').trim()) ? String(name).trim() : '';
@@ -891,8 +879,7 @@ function sendStateNow() {
       bonusCheckSeconds: Number(data.settings.bonusCheckSeconds) || DEFAULT_CHECK_SECONDS,
       keepAwake: data.settings.keepAwake !== false,
       desktopNotifications: data.settings.desktopNotifications !== false,
-      automationMode:data.settings.automationMode || 'balanced',
-      twitchApiClientId:String(data.settings.twitchApiClientId || '')
+      automationMode:data.settings.automationMode || 'balanced'
     },
     giveaway:{
       settings:JSON.parse(JSON.stringify(data.settings.giveaway || DEFAULT_GIVEAWAY_SETTINGS)),
@@ -909,7 +896,6 @@ function sendStateNow() {
         return result;
       })()
     },
-    twitchApi:twitchApiPublicStatus(),
     automation:{
       activeStreams:[...streams.values()].filter(s => !s.paused).length,
       openWindows:[...streams.values()].filter(s => hasStreamWindow(s)).length,
@@ -1695,581 +1681,6 @@ async function tick(s) {
   }
 }
 
-// ---------- Offizielle Twitch Chat API (PKCE + EventSub) ----------
-function twitchApiPublicStatus() {
-  const result = {};
-  for (const account of ACCOUNTS) {
-    const saved = data.twitchApiAuth && data.twitchApiAuth[account.id];
-    result[account.id] = {
-      connected:!!(saved && saved.accessTokenEncrypted && saved.refreshTokenEncrypted),
-      login:String(saved && saved.login || ''),
-      userId:String(saved && saved.userId || ''),
-      eventSubReady:!!(eventSubClients.get(account.id) && eventSubClients.get(account.id).ready),
-    subscribedChannels:eventSubClients.get(account.id) ? eventSubClients.get(account.id).subscriptions.size : 0,
-    subscriptionErrors:eventSubClients.get(account.id) ? eventSubClients.get(account.id).subscriptionErrors.size : 0
-    };
-  }
-  return result;
-}
-function encryptTwitchSecret(value) {
-  if (!safeStorage || !safeStorage.isEncryptionAvailable()) {
-    throw new Error('Windows-/Systemverschlüsselung ist nicht verfügbar. Twitch-Token wurden nicht gespeichert.');
-  }
-  return safeStorage.encryptString(String(value || '')).toString('base64');
-}
-function decryptTwitchSecret(value) {
-  if (!safeStorage || !safeStorage.isEncryptionAvailable()) {
-    throw new Error('Systemverschlüsselung ist nicht verfügbar; gespeicherte Twitch-Tokens können nicht gelesen werden.');
-  }
-  return safeStorage.decryptString(Buffer.from(String(value || ''), 'base64'));
-}
-function twitchHttpsJson(urlValue, options = {}) {
-  return new Promise((resolve, reject) => {
-    const request = https.request(urlValue, {
-      method:options.method || 'GET',
-      headers:options.headers || {}
-    }, response => {
-      const chunks = [];
-      let total = 0;
-      response.on('data', chunk => {
-        total += chunk.length;
-        if (total > 1024 * 1024) {
-          response.destroy(new Error('Twitch-Antwort ist unerwartet groß.'));
-          return;
-        }
-        chunks.push(chunk);
-      });
-      response.on('end', () => {
-        const raw = Buffer.concat(chunks).toString('utf8');
-        let parsed = {};
-        if (raw) {
-          try { parsed = JSON.parse(raw); }
-          catch { return reject(new Error('Twitch hat keine gültige JSON-Antwort geliefert.')); }
-        }
-        if (response.statusCode < 200 || response.statusCode >= 300) {
-          const detail = parsed && (parsed.message || parsed.error_description || parsed.error);
-          return reject(new Error('Twitch API (' + response.statusCode + '): ' + String(detail || response.statusMessage || 'Anfrage fehlgeschlagen').slice(0, 220)));
-        }
-        resolve(parsed);
-      });
-    });
-    request.setTimeout(15000, () => request.destroy(new Error('Zeitüberschreitung bei der Verbindung zu Twitch.')));
-    request.on('error', reject);
-    if (options.body) request.write(options.body);
-    request.end();
-  });
-}
-async function twitchOAuthTokenRequest(parameters) {
-  const body = new URLSearchParams(parameters).toString();
-  return twitchHttpsJson('https://id.twitch.tv/oauth2/token', {
-    method:'POST',
-    headers:{'Content-Type':'application/x-www-form-urlencoded','Content-Length':Buffer.byteLength(body)},
-    body
-  });
-}
-async function validateTwitchOAuthToken(accessToken) {
-  return twitchHttpsJson('https://id.twitch.tv/oauth2/validate', {
-    headers:{Authorization:'OAuth ' + accessToken}
-  });
-}
-async function twitchHelixRequest(clientId, accessToken, endpoint, method = 'GET', body = null) {
-  const headers = {
-    'Client-Id':clientId,
-    Authorization:'Bearer ' + accessToken
-  };
-  const options = { method, headers };
-  if (body !== null) {
-    const raw = JSON.stringify(body);
-    headers['Content-Type'] = 'application/json';
-    headers['Content-Length'] = Buffer.byteLength(raw);
-    options.body = raw;
-  }
-  return twitchHttpsJson('https://api.twitch.tv/helix' + endpoint, options);
-}
-async function refreshTwitchApiCredentials(accountId, saved) {
-  const clientId = String(data.settings.twitchApiClientId || '');
-  const refreshToken = decryptTwitchSecret(saved.refreshTokenEncrypted);
-  const refreshed = await twitchOAuthTokenRequest({
-    grant_type:'refresh_token',
-    refresh_token:refreshToken,
-    client_id:clientId
-  });
-  if (!refreshed.access_token || !refreshed.refresh_token) {
-    throw new Error('Twitch hat beim Erneuern des Logins keine vollständigen Tokens geliefert.');
-  }
-  const validated = await validateTwitchOAuthToken(refreshed.access_token);
-  if (validated.client_id !== clientId || String(validated.user_id) !== String(saved.userId)) {
-    throw new Error('Der erneuerte Twitch-Login gehört nicht mehr zur erwarteten App oder zum erwarteten Account.');
-  }
-  const scopes = Array.isArray(validated.scopes) ? validated.scopes : [];
-  if (!TWITCH_CHAT_REQUIRED_SCOPES.every(scope => scopes.includes(scope))) {
-    throw new Error('Dem Twitch-Login fehlt user:read:chat oder user:write:chat. Bitte Account erneut verbinden.');
-  }
-  saved.accessTokenEncrypted = encryptTwitchSecret(refreshed.access_token);
-  saved.refreshTokenEncrypted = encryptTwitchSecret(refreshed.refresh_token);
-  saved.expiresAt = Date.now() + Math.max(60, Number(refreshed.expires_in) || 3600) * 1000;
-  saved.scopes = scopes;
-  data.twitchApiAuth[accountId] = saved;
-  saveData();
-  return {
-    accessToken:refreshed.access_token,
-    refreshToken:refreshed.refresh_token,
-    userId:String(saved.userId),
-    login:String(saved.login),
-    clientId,
-    expiresAt:Date.now() + Math.max(60, Number(refreshed.expires_in) || 3600) * 1000
-  };
-}
-async function getValidTwitchApiAuth(accountId) {
-  const saved = data.twitchApiAuth && data.twitchApiAuth[accountId];
-  const clientId = String(data.settings.twitchApiClientId || '');
-  if (!saved || !saved.accessTokenEncrypted || !saved.refreshTokenEncrypted) {
-    throw new Error(accountName(accountId) + ' ist noch nicht mit der Twitch Chat API verbunden.');
-  }
-  if (!clientId || saved.clientId !== clientId) {
-    throw new Error('Die gespeicherte Twitch-Verbindung gehört zu einer anderen Client-ID. Bitte den Account erneut verbinden.');
-  }
-  let accessToken;
-  try {
-    accessToken = decryptTwitchSecret(saved.accessTokenEncrypted);
-  } catch (error) {
-    throw new Error('Gespeichertes Twitch-Token kann nicht entschlüsselt werden: ' + String(error.message || error));
-  }
-  let validated;
-  try {
-    validated = await validateTwitchOAuthToken(accessToken);
-  } catch (error) {
-    // Nur ein abgelehntes/abgelaufenes Token wird erneuert. Netzwerkfehler,
-    // Rate-Limits und Serverfehler sollen nicht unnötig das Refresh-Token rotieren.
-    if (!/Twitch API \(401\)/.test(String(error && error.message || error))) throw error;
-    return refreshTwitchApiCredentials(accountId, saved);
-  }
-  if (validated.client_id !== clientId || String(validated.user_id) !== String(saved.userId)) {
-    throw new Error('Twitch-Token gehört nicht mehr zum gespeicherten Account. Bitte Account erneut verbinden.');
-  }
-  const scopes = Array.isArray(validated.scopes) ? validated.scopes : [];
-  if (!TWITCH_CHAT_REQUIRED_SCOPES.every(scope => scopes.includes(scope))) {
-    throw new Error('Dem Twitch-Login fehlt user:read:chat oder user:write:chat. Bitte Account erneut verbinden.');
-  }
-  if (Number(validated.expires_in) > 180) {
-    return {accessToken,userId:String(saved.userId),login:String(saved.login),clientId,expiresAt:Date.now()+Math.max(60,Number(validated.expires_in)||3600)*1000};
-  }
-  return refreshTwitchApiCredentials(accountId, saved);
-}
-async function connectTwitchApiAccount(accountId) {
-  if (!ACCOUNTS.some(account => account.id === accountId)) throw new Error('Unbekannter Account.');
-  if (twitchOAuthCancelHandlers.size > 0) {
-    throw new Error('Ein anderer Twitch-Login läuft bereits. Bitte erst diesen Login abschließen oder das Programm neu starten.');
-  }
-  const clientId = String(data.settings.twitchApiClientId || '').trim();
-  if (!/^[A-Za-z0-9]{10,80}$/.test(clientId)) {
-    throw new Error('Bitte zuerst eine gültige Twitch Client-ID in den Giveaway-API-Einstellungen eintragen.');
-  }
-  if (!safeStorage || !safeStorage.isEncryptionAvailable()) {
-    throw new Error('Sichere lokale Token-Speicherung ist auf diesem System nicht verfügbar. Der Login wurde nicht gestartet.');
-  }
-  const verifier = crypto.randomBytes(32).toString('base64url');
-  const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
-  const state = crypto.randomBytes(24).toString('hex');
-  const authorize = new URL('https://id.twitch.tv/oauth2/authorize');
-  authorize.searchParams.set('response_type','code');
-  authorize.searchParams.set('client_id',clientId);
-  authorize.searchParams.set('redirect_uri',TWITCH_API_REDIRECT_URI);
-  authorize.searchParams.set('scope',TWITCH_CHAT_REQUIRED_SCOPES.join(' '));
-  authorize.searchParams.set('state',state);
-  authorize.searchParams.set('code_challenge',challenge);
-  authorize.searchParams.set('code_challenge_method','S256');
-  authorize.searchParams.set('force_verify','true');
-
-  const code = await new Promise((resolve, reject) => {
-    let settled = false;
-    let timeout = null;
-    let cancel = null;
-    const server = http.createServer((request, response) => {
-      const remote = String(request.socket.remoteAddress || '');
-      if (!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(remote)) {
-        response.writeHead(403, {'Content-Type':'text/plain; charset=utf-8'});
-        response.end('Forbidden');
-        return;
-      }
-      let callbackUrl;
-      try { callbackUrl = new URL(request.url, 'http://localhost'); }
-      catch {
-        response.writeHead(400); response.end('Bad request'); return;
-      }
-      if (request.method !== 'GET') {
-        response.writeHead(405, {'Content-Type':'text/plain; charset=utf-8'});
-        response.end('Method not allowed');
-        return;
-      }
-      if (callbackUrl.pathname !== '/twitch-oauth-callback') {
-        response.writeHead(404); response.end('Not found'); return;
-      }
-      if (callbackUrl.searchParams.get('state') !== state) {
-        response.writeHead(400, {'Content-Type':'text/plain; charset=utf-8'});
-        response.end('Sicherheitsprüfung fehlgeschlagen. Bitte dieses Fenster schließen.');
-        return;
-      }
-      const errorCode = callbackUrl.searchParams.get('error');
-      if (errorCode) {
-        response.writeHead(200, {'Content-Type':'text/html; charset=utf-8'});
-        response.end('<!doctype html><meta charset="utf-8"><title>Twitch nicht verbunden</title><p>Die Twitch-Verbindung wurde nicht abgeschlossen. Du kannst dieses Fenster schließen.</p>');
-        finish(new Error('Twitch-Login wurde abgebrochen: ' + errorCode));
-        return;
-      }
-      const authorizationCode = callbackUrl.searchParams.get('code');
-      if (!authorizationCode) {
-        response.writeHead(400, {'Content-Type':'text/plain; charset=utf-8'});
-        response.end('Kein Autorisierungscode erhalten.');
-        finish(new Error('Twitch hat keinen Autorisierungscode zurückgegeben.'));
-        return;
-      }
-      response.writeHead(200, {'Content-Type':'text/html; charset=utf-8'});
-      response.end('<!doctype html><html lang="de"><meta charset="utf-8"><title>Twitch verbunden</title><body style="font:16px Arial;padding:32px;background:#111827;color:#eef2ff"><h2>Twitch-Verbindung empfangen</h2><p>Du kannst dieses Browserfenster schließen und zum Twitch Claimer zurückkehren.</p></body></html>');
-      finish(null, authorizationCode);
-    });
-    const finish = (error, value) => {
-      if (settled) return;
-      settled = true;
-      if (timeout) clearTimeout(timeout);
-      if (cancel && twitchOAuthCancelHandlers.get(accountId) === cancel) {
-        twitchOAuthCancelHandlers.delete(accountId);
-      }
-      try { server.close(); } catch {}
-      if (error) reject(error); else resolve(value);
-    };
-    cancel = () => finish(new Error('Twitch-Login wurde beim Beenden der App abgebrochen.'));
-    twitchOAuthCancelHandlers.set(accountId, cancel);
-    timeout = setTimeout(() => finish(new Error('Twitch-Login ist nach fünf Minuten abgelaufen.')), 5 * 60 * 1000);
-    server.once('error', error => finish(new Error('Lokaler Twitch-Callback konnte nicht gestartet werden (Port ' + TWITCH_API_OAUTH_PORT + '): ' + error.message)));
-    server.listen(TWITCH_API_OAUTH_PORT, 'localhost', () => {
-      shell.openExternal(authorize.toString()).catch(error => finish(new Error('Twitch-Login konnte nicht im Browser geöffnet werden: ' + error.message)));
-    });
-  });
-
-  const token = await twitchOAuthTokenRequest({
-    client_id:clientId,
-    code,
-    code_verifier:verifier,
-    grant_type:'authorization_code',
-    redirect_uri:TWITCH_API_REDIRECT_URI
-  });
-  if (!token.access_token || !token.refresh_token) throw new Error('Twitch hat kein vollständiges Benutzer-Token geliefert.');
-  const validated = await validateTwitchOAuthToken(token.access_token);
-  if (validated.client_id !== clientId) throw new Error('Twitch Client-ID stimmt nach dem Login nicht überein.');
-  const scopes = Array.isArray(validated.scopes) ? validated.scopes : [];
-  if (!TWITCH_CHAT_REQUIRED_SCOPES.every(scope => scopes.includes(scope))) {
-    throw new Error('Twitch hat nicht beide benötigten Chat-Berechtigungen erteilt. Bitte erneut verbinden und beide Berechtigungen erlauben.');
-  }
-  const users = await twitchHelixRequest(clientId, token.access_token, '/users');
-  const user = users && Array.isArray(users.data) ? users.data[0] : null;
-  if (!user || !user.id || !user.login || String(user.id) !== String(validated.user_id)) {
-    throw new Error('Twitch-Account konnte nach der Autorisierung nicht eindeutig geprüft werden.');
-  }
-  const oldClient = eventSubClients.get(accountId);
-  if (oldClient) {
-    eventSubClients.delete(accountId);
-    try { oldClient.socket.close(); } catch {}
-  }
-  data.twitchApiAuth[accountId] = {
-    clientId,
-    userId:String(user.id),
-    login:String(user.login),
-    scopes,
-    connectedAt:Date.now(),
-    expiresAt:Date.now() + Math.max(60, Number(token.expires_in) || 3600) * 1000,
-    accessTokenEncrypted:encryptTwitchSecret(token.access_token),
-    refreshTokenEncrypted:encryptTwitchSecret(token.refresh_token)
-  };
-  saveData();
-  log('Offizielle Twitch Chat API für ' + accountName(accountId) + ' (' + user.login + ') verbunden. Tokens werden verschlüsselt gespeichert.');
-  sendState();
-  if (data.settings.giveaway && data.settings.giveaway.enabled) {
-    void startEventSubSocket(accountId).catch(error => log('Twitch EventSub für ' + accountName(accountId) + ' konnte nicht gestartet werden: ' + error.message));
-  }
-}
-async function sendTwitchChatMessageApi(accountId, channel, message) {
-  const auth = await getValidTwitchApiAuth(accountId);
-  const configuredName = getGiveawayAccountUsername(accountId).toLowerCase();
-  if (configuredName && configuredName !== auth.login.toLowerCase()) {
-    throw new Error('Der API-Login ist @' + auth.login + ', aber in den Giveaway-Einstellungen steht @' + configuredName + '. Bitte die Namen angleichen.');
-  }
-  const users = await twitchHelixRequest(auth.clientId, auth.accessToken, '/users?login=' + encodeURIComponent(String(channel || '').toLowerCase()));
-  const broadcaster = users && Array.isArray(users.data) ? users.data[0] : null;
-  if (!broadcaster || !broadcaster.id) throw new Error('Twitch-Kanal "' + channel + '" konnte über die offizielle API nicht gefunden werden.');
-  const result = await twitchHelixRequest(auth.clientId, auth.accessToken, '/chat/messages', 'POST', {
-    broadcaster_id:String(broadcaster.id),
-    sender_id:String(auth.userId),
-    message:String(message || '').slice(0, 500)
-  });
-  const item = result && Array.isArray(result.data) ? result.data[0] : null;
-  if (!item || item.is_sent !== true) {
-    const reason = item && item.drop_reason && item.drop_reason.message;
-    throw new Error('Twitch hat die Chat-Nachricht nicht angenommen' + (reason ? ': ' + reason : '.') );
-  }
-  return { accepted:true, messageId:String(item.message_id || '') };
-}
-function armEventSubKeepalive(client, seconds) {
-  if (!client) return;
-  if (client.keepaliveTimer) clearTimeout(client.keepaliveTimer);
-  const timeoutMs = Math.max(10000, (Number(seconds) || 10) * 1000 + 4000);
-  client.keepaliveTimer = setTimeout(() => {
-    if (eventSubClients.get(client.accountId) !== client || !client.ready) return;
-    log('Twitch EventSub für ' + accountName(client.accountId) + ' sendet kein Keepalive mehr. Verbindung wird erneuert.');
-    try { client.socket.close(); } catch {}
-  }, timeoutMs);
-}
-function isEventSubConnected(accountId, channelName = '') {
-  const client = eventSubClients.get(accountId);
-  const channel = String(channelName || '').toLowerCase();
-  return !!(client && client.ready && client.socket && client.socket.readyState === 1 &&
-    (!channel || client.subscriptions.has(channel)));
-}
-async function ensureEventSubSubscriptions(accountId, client) {
-  if (!client || !client.ready || !client.sessionId || eventSubClients.get(accountId) !== client) return;
-  if (!data.settings.giveaway || !data.settings.giveaway.enabled) return;
-  const auth = client.auth && Number(client.auth.expiresAt) > Date.now() + 60000
-    ? client.auth : await getValidTwitchApiAuth(accountId);
-  client.auth = auth;
-  const channels = [...new Set([...streams.values()]
-    .filter(stream => stream.accountId === accountId)
-    .map(stream => nameFromUrl(stream.url).toLowerCase()).filter(Boolean))];
-  for (const channel of channels) {
-    if (client.subscriptions.has(channel)) continue;
-    try {
-      const users = await twitchHelixRequest(auth.clientId, auth.accessToken, '/users?login=' + encodeURIComponent(channel));
-      const broadcaster = users && Array.isArray(users.data) ? users.data[0] : null;
-      if (!broadcaster || !broadcaster.id) throw new Error('Kanal wurde von Twitch nicht gefunden.');
-      await twitchHelixRequest(auth.clientId, auth.accessToken, '/eventsub/subscriptions', 'POST', {
-        type:'channel.chat.message',
-        version:'1',
-        condition:{broadcaster_user_id:String(broadcaster.id),user_id:String(auth.userId)},
-        transport:{method:'websocket',session_id:client.sessionId}
-      });
-      client.subscriptions.add(channel);
-      for (const stream of streams.values()) {
-        if (stream.accountId === accountId && nameFromUrl(stream.url).toLowerCase() === channel) {
-          stream.broadcasterUserId = String(broadcaster.id);
-        }
-      }
-      client.subscriptionErrors.delete(channel);
-      const matchingStream = [...streams.values()].find(stream =>
-        stream.accountId === accountId && nameFromUrl(stream.url).toLowerCase() === channel
-      );
-      if (matchingStream) startGiveawayChatMonitor(matchingStream);
-    } catch (error) {
-      const message = String(error && error.message || error).slice(0, 180);
-      const previous = client.subscriptionErrors.get(channel);
-      if (!previous || previous.message !== message || Date.now() - previous.at > 5 * 60 * 1000) {
-        log('EventSub-Abo für #' + channel + ' (' + accountName(accountId) + ') nicht verfügbar: ' + message + '. Für diesen Kanal bleibt der Twitch-Fenster-Fallback aktiv.');
-        client.subscriptionErrors.set(channel, {message,at:Date.now()});
-      }
-      const matchingStream = [...streams.values()].find(stream =>
-        stream.accountId === accountId && nameFromUrl(stream.url).toLowerCase() === channel
-      );
-      if (matchingStream) startGiveawayChatMonitor(matchingStream);
-    }
-  }
-}
-async function startEventSubSocket(accountId, reconnectUrl = null, inheritedSubscriptions = null) {
-  if (!data.settings.giveaway || !data.settings.giveaway.enabled) return false;
-  if (!data.twitchApiAuth || !data.twitchApiAuth[accountId]) return false;
-  const WebSocketCtor = globalThis.WebSocket;
-  if (typeof WebSocketCtor !== 'function') {
-    log('Diese Electron-Version stellt keine WebSocket-API im Hauptprozess bereit. Giveaway-Chat nutzt für ' + accountName(accountId) + ' weiterhin die Twitch-Seite.');
-    return false;
-  }
-  if (eventSubReconnectTimers.has(accountId)) {
-    clearTimeout(eventSubReconnectTimers.get(accountId));
-    eventSubReconnectTimers.delete(accountId);
-  }
-  const auth = reconnectUrl ? null : await getValidTwitchApiAuth(accountId);
-  if (!data.twitchApiAuth || !data.twitchApiAuth[accountId]) return false;
-  const previousClient = eventSubClients.get(accountId) || null;
-  const socket = new WebSocketCtor(reconnectUrl || 'wss://eventsub.wss.twitch.tv/ws');
-  const client = {
-    accountId,
-    socket,
-    ready:false,
-    sessionId:null,
-    subscriptions:inheritedSubscriptions ? new Set(inheritedSubscriptions) : new Set(),
-    messageIds:reconnectUrl && previousClient && previousClient.messageIds ? previousClient.messageIds : new Set(),
-    subscriptionErrors:new Map(),
-    previousClient:reconnectUrl ? previousClient : null,
-    auth:auth || (reconnectUrl && previousClient ? previousClient.auth : null),
-    keepaliveTimer:null,
-    welcomeTimer:null,
-    reconnecting:!!reconnectUrl
-  };
-  eventSubClients.set(accountId, client);
-  client.welcomeTimer = setTimeout(() => {
-    if (eventSubClients.get(accountId) === client && !client.ready) {
-      log('Twitch EventSub für ' + accountName(accountId) + ' hat keine Welcome-Nachricht erhalten. Verbindung wird erneuert.');
-      try { socket.close(); } catch {}
-    }
-  }, 15000);
-  socket.addEventListener('message', event => {
-    void (async () => {
-      let packet;
-      try { packet = JSON.parse(String(event.data || '')); }
-      catch { return; }
-      const metadata = packet && packet.metadata || {};
-      const payload = packet && packet.payload || {};
-      if (metadata.message_type === 'session_reconnect') {
-        // Keep the old socket alive until the replacement socket welcomes; do not
-        // apply its normal keepalive deadline during Twitch's reconnect grace window.
-        if (client.keepaliveTimer) { clearTimeout(client.keepaliveTimer); client.keepaliveTimer = null; }
-      } else {
-        armEventSubKeepalive(client, payload.session && payload.session.keepalive_timeout_seconds || client.keepaliveSeconds || 10);
-      }
-      if (metadata.message_type === 'session_welcome') {
-        if (client.welcomeTimer) { clearTimeout(client.welcomeTimer); client.welcomeTimer = null; }
-        client.ready = true;
-        client.sessionId = payload.session && payload.session.id || null;
-        client.keepaliveSeconds = Number(payload.session && payload.session.keepalive_timeout_seconds) || 10;
-        armEventSubKeepalive(client, client.keepaliveSeconds);
-        if (eventSubClients.get(accountId) !== client) return;
-        // Twitch transfers the subscriptions to the replacement socket. Close
-        // the old socket only after the new Welcome arrived, as required by Twitch.
-        if (client.previousClient) {
-          if (client.previousClient.keepaliveTimer) clearTimeout(client.previousClient.keepaliveTimer);
-          try { client.previousClient.socket.close(); } catch {}
-          client.previousClient = null;
-        }
-        for (const stream of streams.values()) {
-          if (stream.accountId === accountId && stream.giveawayTimer) {
-            clearInterval(stream.giveawayTimer);
-            stream.giveawayTimer = null;
-          }
-        }
-        log('Twitch EventSub Chat für ' + accountName(accountId) + ' verbunden.');
-        try { await ensureEventSubSubscriptions(accountId, client); }
-        finally {
-          for (const stream of streams.values()) {
-            if (stream.accountId === accountId) startGiveawayChatMonitor(stream);
-          }
-        }
-        sendState();
-        return;
-      }
-      if (metadata.message_type === 'session_reconnect') {
-        const url = payload.session && payload.session.reconnect_url;
-        if (url) void startEventSubSocket(accountId, url, client.subscriptions)
-          .catch(error => log('Twitch EventSub-Reconnect für ' + accountName(accountId) + ' fehlgeschlagen: ' + error.message));
-        return;
-      }
-      if (metadata.message_type === 'revocation') {
-        const revoked = payload.subscription || {};
-        if (revoked.type === 'channel.chat.message') {
-          const broadcasterId = String(revoked.condition && revoked.condition.broadcaster_user_id || '');
-          for (const stream of streams.values()) {
-            if (stream.accountId === accountId && String(stream.broadcasterUserId || '') === broadcasterId) {
-              client.subscriptions.delete(nameFromUrl(stream.url).toLowerCase());
-              startGiveawayChatMonitor(stream);
-            }
-          }
-        }
-        log('Twitch hat ein EventSub-Abonnement für ' + accountName(accountId) + ' widerrufen: ' + String(revoked.status || 'unbekannt'));
-        return;
-      }
-      const subscription = payload.subscription || {};
-      if (metadata.message_type !== 'notification' || subscription.type !== 'channel.chat.message') return;
-      const messageId = String(metadata.message_id || '');
-      if (messageId) {
-        if (client.messageIds.has(messageId)) return;
-        client.messageIds.add(messageId);
-        if (client.messageIds.size > 1000) {
-          client.messageIds.delete(client.messageIds.values().next().value);
-        }
-      }
-      const chat = payload.event || {};
-      const channel = String(chat.broadcaster_user_login || '').toLowerCase();
-      const chatter = String(chat.chatter_user_login || '');
-      const text = String(chat.message && chat.message.text || '');
-      if (!channel || !chatter || !text) return;
-      const target = [...streams.values()].find(stream =>
-        stream.accountId === accountId && nameFromUrl(stream.url).toLowerCase() === channel
-      );
-      if (target) await handleGiveawayChatMessage(target, {username:chatter,message:text});
-    })().catch(error => {
-      log('Twitch EventSub-Nachricht bei ' + accountName(accountId) + ' konnte nicht verarbeitet werden: ' + error.message);
-    });
-  });
-  socket.addEventListener('close', () => {
-    if (client.keepaliveTimer) { clearTimeout(client.keepaliveTimer); client.keepaliveTimer = null; }
-    if (client.welcomeTimer) { clearTimeout(client.welcomeTimer); client.welcomeTimer = null; }
-    client.ready = false;
-    if (eventSubClients.get(accountId) !== client) return;
-    if (client.previousClient && client.previousClient.socket && client.previousClient.socket.readyState === 1) {
-      eventSubClients.set(accountId, client.previousClient);
-      client.previousClient = null;
-      sendState();
-      return;
-    }
-    eventSubClients.delete(accountId);
-    for (const stream of streams.values()) {
-      if (stream.accountId === accountId) startGiveawayChatMonitor(stream);
-    }
-    if (!quitting && data.settings.giveaway && data.settings.giveaway.enabled) {
-      const timer = setTimeout(() => {
-        eventSubReconnectTimers.delete(accountId);
-        void startEventSubSocket(accountId).catch(error => log('Twitch EventSub konnte nicht neu verbunden werden: ' + error.message));
-      }, 7000);
-      eventSubReconnectTimers.set(accountId, timer);
-    }
-    sendState();
-  });
-  socket.addEventListener('error', () => {
-    if (eventSubClients.get(accountId) === client) {
-      log('Verbindung zu Twitch EventSub für ' + accountName(accountId) + ' ist gestört; automatische Wiederverbindung wird versucht.');
-    }
-  });
-  return true;
-}
-async function syncEventSubSubscriptions() {
-  if (!data.settings.giveaway || !data.settings.giveaway.enabled) return;
-  for (const account of ACCOUNTS) {
-    if (!data.twitchApiAuth || !data.twitchApiAuth[account.id]) continue;
-    try {
-      if (!eventSubClients.has(account.id)) await startEventSubSocket(account.id);
-      const client = eventSubClients.get(account.id);
-      if (client && client.ready) await ensureEventSubSubscriptions(account.id, client);
-    } catch (error) {
-      log('Twitch EventSub für ' + account.name + ': ' + String(error.message || error).slice(0, 180));
-    }
-  }
-}
-function stopEventSubSocket(accountId) {
-  const client = eventSubClients.get(accountId);
-  eventSubClients.delete(accountId);
-  if (eventSubReconnectTimers.has(accountId)) {
-    clearTimeout(eventSubReconnectTimers.get(accountId));
-    eventSubReconnectTimers.delete(accountId);
-  }
-  if (!client) return;
-  client.ready = false;
-  if (client.keepaliveTimer) clearTimeout(client.keepaliveTimer);
-  if (client.welcomeTimer) clearTimeout(client.welcomeTimer);
-  if (client.previousClient) {
-    if (client.previousClient.keepaliveTimer) clearTimeout(client.previousClient.keepaliveTimer);
-    if (client.previousClient.welcomeTimer) clearTimeout(client.previousClient.welcomeTimer);
-    try { client.previousClient.socket.close(); } catch {}
-    client.previousClient = null;
-  }
-  try { client.socket.close(); } catch {}
-}
-function disconnectTwitchApiAccount(accountId) {
-  if (!ACCOUNTS.some(account => account.id === accountId)) return;
-  delete data.twitchApiAuth[accountId];
-  stopEventSubSocket(accountId);
-  saveData();
-  log('Offizielle Twitch Chat API für ' + accountName(accountId) + ' getrennt.');
-  for (const stream of streams.values()) {
-    if (stream.accountId === accountId) startGiveawayChatMonitor(stream);
-  }
-  sendState();
-}
-
 // ---------- Giveaway-Überwachung ----------
 function getGiveawayKeywords() {
   const raw = data.settings.giveaway && data.settings.giveaway.keywords || '';
@@ -2375,54 +1786,6 @@ async function notifyGiveawayWinner(round, accountId, announcement) {
     });
   }
 }
-async function ensureGiveawayStreamWindow(channel, accountId) {
-  let target = [...streams.values()].find(stream =>
-    stream.accountId === accountId && nameFromUrl(stream.url).toLowerCase() === String(channel).toLowerCase()
-  );
-  if (!target) {
-    const added = addStreamForAccount('https://www.twitch.tv/' + channel, false, false, accountId);
-    if (!added.ok) throw new Error(added.error || 'Stream konnte nicht angelegt werden.');
-    target = [...streams.values()].find(stream =>
-      stream.accountId === accountId && nameFromUrl(stream.url).toLowerCase() === String(channel).toLowerCase()
-    );
-  }
-  if (!target) throw new Error('Stream-Fenster konnte nicht vorbereitet werden.');
-  if (!hasStreamWindow(target)) {
-    await enqueueStreamOpen(target, { show:false, startMonitoring:true });
-  } else if (target.openQueueEntry && target.openQueueEntry.promise) {
-    await target.openQueueEntry.promise;
-  }
-  if (!hasStreamWindow(target)) throw new Error('Twitch-Fenster ist nicht verfügbar.');
-  const wc = target.win.webContents;
-  if (!wc || wc.isDestroyed()) throw new Error('Twitch-Fenster ist nicht verfügbar.');
-  if (wc.isLoading()) {
-    await new Promise((resolve, reject) => {
-      let settled = false;
-      const timer = setTimeout(() => finish(new Error('Twitch-Seite hat innerhalb von 20 Sekunden nicht fertig geladen.')), 20000);
-      const cleanup = () => {
-        clearTimeout(timer);
-        wc.removeListener('did-finish-load', onLoad);
-        wc.removeListener('did-stop-loading', onLoad);
-        wc.removeListener('did-fail-load', onFail);
-      };
-      const finish = error => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        if (error) reject(error); else resolve();
-      };
-      const onLoad = () => finish();
-      const onFail = (_event, code, description) => {
-        if (code !== -3) finish(new Error('Twitch-Seite konnte nicht geladen werden: ' + description));
-      };
-      wc.once('did-finish-load', onLoad);
-      wc.once('did-stop-loading', onLoad);
-      wc.once('did-fail-load', onFail);
-    });
-  }
-  return target;
-}
-
 async function submitGiveawayEntry(round, account) {
   const accountId = account.id;
   const participant = round.participants[accountId];
@@ -2436,14 +1799,6 @@ async function submitGiveawayEntry(round, account) {
   }
   try {
     let result;
-    if (data.twitchApiAuth && data.twitchApiAuth[accountId] && data.twitchApiAuth[accountId].accessTokenEncrypted) {
-      // Eine Stream-Instanz hält den DOM-Echo-Fallback bereit, falls EventSub
-      // für diesen Account/Kanal nicht verfügbar ist.
-      await ensureGiveawayStreamWindow(round.channel, accountId);
-      const apiResult = await sendTwitchChatMessageApi(accountId, round.channel, round.keyword);
-      result = {ok:true,confirmed:false,method:'twitch-api',messageId:apiResult.messageId};
-    } else {
-      // Ohne verbundene API bleibt der bisherige DOM-Kompatibilitätsweg verfügbar.
     let target = [...streams.values()].find(s =>
       s.accountId === accountId && nameFromUrl(s.url).toLowerCase() === String(round.channel).toLowerCase()
     );
@@ -2538,15 +1893,12 @@ async function submitGiveawayEntry(round, account) {
         result = { ok:true, confirmed:echoConfirmed, method:'enter' };
       }
     }
-    }
     participant.sentAt = Date.now();
     participant.echoConfirmed = !!participant.echoConfirmed || !!result.confirmed;
     participant.status = participant.echoConfirmed ? 'confirmed' : 'sent';
     participant.detail = participant.echoConfirmed
       ? 'Teilnahme im Chat sichtbar bestätigt'
-      : (result.method === 'twitch-api'
-        ? 'Twitch Chat API hat den Sendeversuch angenommen; Chat-Echo wird noch geprüft'
-        : 'Sendeversuch ausgelöst; Chat-Echo steht noch aus');
+      : 'Sendeversuch ausgelöst; Chat-Echo steht noch aus';
     log('Giveaway-Teilnahme bei ' + round.channel + ': ' + account.name +
       (participant.echoConfirmed ? ' wurde im Chat bestätigt.' : ' wurde versucht; Echo steht noch aus.'));
   } catch (error) {
@@ -2721,7 +2073,6 @@ async function handleGiveawayChatMessage(stream, chatMessage) {
 }
 async function pollGiveawayChat(stream) {
   if (!stream || !data.settings.giveaway || !data.settings.giveaway.enabled || !hasStreamWindow(stream)) return;
-  if (isEventSubConnected(stream.accountId, nameFromUrl(stream.url))) return;
   const wc = stream.win.webContents;
   if (!wc || wc.isDestroyed() || wc.isLoading() || stream.giveawayPollBusy) return;
   stream.giveawayPollBusy = true;
@@ -2746,7 +2097,6 @@ function startGiveawayChatMonitor(stream) {
   clearInterval(stream.giveawayTimer);
   stream.giveawayTimer = null;
   if (!data.settings.giveaway || !data.settings.giveaway.enabled || !hasStreamWindow(stream)) return;
-  if (isEventSubConnected(stream.accountId, nameFromUrl(stream.url))) return;
   stream.giveawayTimer = setInterval(() => pollGiveawayChat(stream), getAutomationProfile().giveawayPollMs);
   pollGiveawayChat(stream);
 }
@@ -2772,13 +2122,6 @@ function setGiveawaySettings(input) {
     messageTemplate:template
   };
   for (const stream of streams.values()) startGiveawayChatMonitor(stream);
-  if (data.settings.giveaway.enabled) {
-    if (!eventSubSyncTimer) eventSubSyncTimer = setInterval(() => { void syncEventSubSubscriptions(); }, 30000);
-    void syncEventSubSubscriptions();
-  } else {
-    if (eventSubSyncTimer) { clearInterval(eventSubSyncTimer); eventSubSyncTimer = null; }
-    for (const account of ACCOUNTS) stopEventSubSocket(account.id);
-  }
   const persisted = saveData();
   log(data.settings.giveaway.enabled
     ? 'Giveaway-Überwachung eingeschaltet. Teilnahme-Wörter: ' + (keywords.join(', ') || 'keine')
@@ -3760,21 +3103,6 @@ const HTML = `<!DOCTYPE html>
       <label><input id="giveawayOpenOnDetection" type="checkbox" checked> Streamfenster bei erkannter Teilnahme nach vorne holen und Hinweis anzeigen</label>
     </div>
     <p class="giveaway-help">Ein Wort gilt als erkannt, wenn mindestens die eingestellte Zahl verschiedener Chat-Namen es innerhalb von 45 Sekunden exakt schreiben. Danach wird das Wort höchstens einmal je eingestelltem Account abgesendet. Der Twitch-Name muss zur jeweiligen eingeloggten Session passen.</p>
-    <div class="panel" style="margin-top:14px;padding:14px;border:1px solid rgba(103,232,249,.18);background:rgba(13,20,37,.72)">
-      <div class="section-heading">
-        <div><h3 class="section-title" style="font-size:13px">🔌 Offizielle Twitch Chat API</h3><p class="section-subtitle">OAuth-PKCE, verschlüsselte Tokens und EventSub-Chat; DOM bleibt als Fallback verfügbar</p></div>
-        <span class="section-tag">API</span>
-      </div>
-      <label class="giveaway-field">Twitch Developer Client-ID
-        <input id="twitchApiClientId" maxlength="80" placeholder="Client-ID deiner Twitch-App">
-      </label>
-      <p class="giveaway-help">In deiner Twitch-App muss als OAuth-Redirect exakt <code>http://localhost:41783/twitch-oauth-callback</code> eingetragen sein. Der Claimer fragt nur <code>user:read:chat</code> und <code>user:write:chat</code> an. Kein Client Secret und keine Tokens in den Code eintragen.</p>
-      <div class="giveaway-account-grid">
-        <div class="giveaway-account"><strong>Account 1</strong><span id="twitchApiStatus1">Nicht verbunden</span><div class="giveaway-save-row"><button class="btn btn-primary" id="twitchApiConnect1">Mit Twitch verbinden</button><button class="btn btn-quiet" id="twitchApiDisconnect1">Trennen</button></div></div>
-        <div class="giveaway-account"><strong>Account 2</strong><span id="twitchApiStatus2">Nicht verbunden</span><div class="giveaway-save-row"><button class="btn btn-primary" id="twitchApiConnect2">Mit Twitch verbinden</button><button class="btn btn-quiet" id="twitchApiDisconnect2">Trennen</button></div></div>
-      </div>
-      <p class="giveaway-help" id="twitchApiHelp">Ohne API-Login bleibt der bisherige Chat-Weg über das geöffnete Twitch-Fenster aktiv.</p>
-    </div>
     <div class="giveaway-account-grid" id="giveawayAccountStatus">
       <div class="giveaway-account"><strong>Account 1</strong><span>Wartet auf Giveaway</span></div>
       <div class="giveaway-account"><strong>Account 2</strong><span>Wartet auf Giveaway</span></div>
@@ -4022,31 +3350,6 @@ const HTML = `<!DOCTYPE html>
   $('giveawayEnabled').addEventListener('change', scheduleGiveawaySave);
   $('giveawayOpenOnDetection').addEventListener('change', scheduleGiveawaySave);
   $('giveawaySave').onclick = saveGiveawayFormNow;
-  $('twitchApiClientId').addEventListener('change', () => ipcRenderer.send('setTwitchApiClientId', $('twitchApiClientId').value));
-  $('twitchApiConnect1').onclick = () => ipcRenderer.send('connectTwitchApi', 'account-1');
-  $('twitchApiConnect2').onclick = () => ipcRenderer.send('connectTwitchApi', 'account-2');
-  $('twitchApiDisconnect1').onclick = () => ipcRenderer.send('disconnectTwitchApi', 'account-1');
-  $('twitchApiDisconnect2').onclick = () => ipcRenderer.send('disconnectTwitchApi', 'account-2');
-  function renderTwitchApiState(api, clientId) {
-    const input = $('twitchApiClientId');
-    if (document.activeElement !== input) input.value = clientId || '';
-    const statuses = api || {};
-    for (const id of ['account-1','account-2']) {
-      const value = statuses[id] || {};
-      const target = $(id === 'account-1' ? 'twitchApiStatus1' : 'twitchApiStatus2');
-      target.textContent = value.connected
-        ? ('Verbunden als @' + (value.login || 'unbekannt') + (value.eventSubReady
-          ? ' · EventSub: ' + (Number(value.subscribedChannels) || 0) + ' Kanal/Kanäle'
-          : ' · EventSub verbindet / DOM-Fallback'))
-        : 'Nicht verbunden';
-      $(id === 'account-1' ? 'twitchApiDisconnect1' : 'twitchApiDisconnect2').disabled = !value.connected;
-    }
-    const failedSubscriptions = Object.values(statuses).reduce((sum,value)=>sum+(Number(value && value.subscriptionErrors)||0),0);
-    $('twitchApiHelp').textContent = Object.values(statuses).some(value => value && value.connected)
-      ? ('Verbundene Accounts senden Teilnahmen über die offizielle Twitch API. Chat-Echo wird weiterhin geprüft; EventSub liest Nachrichten, wenn die Verbindung verfügbar ist.' + (failedSubscriptions ? ' Für ' + failedSubscriptions + ' Kanal(e) ist die Chat-Verbindung auf den Twitch-Fenster-Fallback zurückgefallen.' : ''))
-      : 'Ohne API-Login bleibt der bisherige Chat-Weg über das geöffnete Twitch-Fenster aktiv.';
-  }
-
   ipcRenderer.on('giveaway-settings-saved', (_e, result) => {
     if (!result || result.version !== giveawayEditVersion) return;
     if (result.ok) {
@@ -4370,7 +3673,6 @@ const HTML = `<!DOCTYPE html>
     $('keepAwake').checked = settings.keepAwake !== false;
     $('desktopNotifications').checked = settings.desktopNotifications !== false;
     $('automationMode').value = settings.automationMode || 'balanced';
-    renderTwitchApiState(st.twitchApi, settings.twitchApiClientId);
     $('modeHint').textContent = settings.openStreamsInBothAccounts !== false
       ? 'Doppelbetrieb ist aktiv: Jeder neue Kanal wird in zwei getrennten Twitch-Sessions geöffnet.'
       : 'Einzelbetrieb ist aktiv: Neue Kanäle werden nur dem oben ausgewählten Account zugeordnet.';
@@ -4566,31 +3868,6 @@ app.whenReady().then(() => {
   ipcMain.on('copyText', (_e, text) => {
     try { clipboard.writeText(String(text || '')); } catch (error) { log('Text konnte nicht kopiert werden: ' + error.message); }
   });
-  ipcMain.on('setTwitchApiClientId', (_event, clientId) => {
-    const value = String(clientId || '').trim();
-    if (value && !/^[A-Za-z0-9]{10,80}$/.test(value)) {
-      log('Twitch Client-ID wurde nicht gespeichert: Format ungültig.');
-      return;
-    }
-    const previous = String(data.settings.twitchApiClientId || '');
-    data.settings.twitchApiClientId = value;
-    if (previous && value !== previous) {
-      for (const account of ACCOUNTS) {
-        if (data.twitchApiAuth && data.twitchApiAuth[account.id]) disconnectTwitchApiAccount(account.id);
-      }
-    }
-    saveData();
-    sendState();
-  });
-  ipcMain.on('connectTwitchApi', (_event, accountId) => {
-    void connectTwitchApiAccount(accountId).catch(error => {
-      if (!quitting) {
-        log('Twitch API-Verbindung für ' + accountName(accountId) + ' fehlgeschlagen: ' + String(error.message || error).slice(0, 220));
-        sendState();
-      }
-    });
-  });
-  ipcMain.on('disconnectTwitchApi', (_event, accountId) => disconnectTwitchApiAccount(accountId));
   ipcMain.on('setGiveawaySettings', (event, settings, version) => {
     const ok = setGiveawaySettings(settings);
     if (event.sender && !event.sender.isDestroyed()) {
@@ -4671,10 +3948,6 @@ app.whenReady().then(() => {
   saveData();
   startAutoReloadTimer();
   startOfflineRetryTimer();
-  if (data.settings.giveaway && data.settings.giveaway.enabled) {
-    eventSubSyncTimer = setInterval(() => { void syncEventSubSubscriptions(); }, 30000);
-    void syncEventSubSubscriptions();
-  }
   log('Programm gestartet, ' + streams.size + ' Stream(s) wiederhergestellt. Offline-Schutz: 5 eindeutige Bestätigungen über mindestens 2 Minuten erforderlich.');
   if (data.settings.keepAwake === false) {
     log('PC-Wachhalten ist in den Einstellungen ausgeschaltet.');
@@ -4691,14 +3964,8 @@ app.whenReady().then(() => {
 
 app.on('before-quit', () => {
   quitting = true;
-  for (const cancel of [...twitchOAuthCancelHandlers.values()]) cancel();
-  twitchOAuthCancelHandlers.clear();
   if (giveawayAlertTimer) { clearTimeout(giveawayAlertTimer); giveawayAlertTimer = null; }
   if (performanceTimer) { clearInterval(performanceTimer); performanceTimer = null; }
-  if (eventSubSyncTimer) { clearInterval(eventSubSyncTimer); eventSubSyncTimer = null; }
-  for (const account of ACCOUNTS) stopEventSubSocket(account.id);
-  for (const timer of eventSubReconnectTimers.values()) clearTimeout(timer);
-  eventSubReconnectTimers.clear();
   if (overlayWin && !overlayWin.isDestroyed()) { try { overlayWin.close(); } catch {} overlayWin = null; }
   // Standby-Schutz sofort freigeben: Windows verwendet danach wieder die
   // normalen Energieeinstellungen des Nutzers.
