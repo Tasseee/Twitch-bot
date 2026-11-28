@@ -1,4 +1,4 @@
-// Twitch Claimer 1.9.4 - Nebula Dashboard fuer zwei Accounts
+// Twitch Claimer 1.9.5 - Nebula Dashboard fuer zwei Accounts
 // Start: npx electron twitch-claimer-v2.js
 
 const { app, BrowserWindow, ipcMain, shell, powerSaveBlocker, clipboard, dialog, Notification } = require('electron');
@@ -2938,7 +2938,7 @@ function setAutoReload(enabled) {
 
 // ---------- Oberfläche (HTML) ----------
 const HTML = `<!DOCTYPE html>
-<html lang="de"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Twitch Claimer 1.9.4</title>
+<html lang="de"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Twitch Claimer 1.9.5</title>
 <style>
   :root {
     color-scheme: dark;
@@ -2983,170 +2983,52 @@ const HTML = `<!DOCTYPE html>
   .brand p { margin: 5px 0 0; color: var(--muted); font-size: 12px; letter-spacing: .2px; }
   .brand .secret-game-trigger { cursor: pointer; user-select: none; }
   .brand .secret-game-trigger:focus-visible { outline: 2px solid rgba(167,139,250,.8); outline-offset: 6px; border-radius: 4px; }
+  .brand .secret-game-trigger { cursor: pointer; user-select: none; }
+  .brand .secret-game-trigger:focus-visible { outline: 2px solid rgba(167,139,250,.8); outline-offset: 6px; border-radius: 4px; }
   .mini-game-backdrop { z-index: 10020; }
   .mini-game-panel {
-    width: min(610px, 100%); max-height: 92vh; overflow: auto; padding: 21px;
-    border: 1px solid rgba(167,139,250,.34); border-radius: 19px;
-    background: radial-gradient(ellipse at 50% 0%,rgba(124,58,237,.18),transparent 52%),linear-gradient(145deg,#171d30,#0c1222);
-    box-shadow: 0 28px 95px rgba(0,0,0,.68),0 0 42px rgba(124,58,237,.14);
+    width:min(760px,100%); max-height:94vh; overflow:auto; padding:20px;
+    border:1px solid rgba(103,232,249,.25); border-radius:20px;
+    background:radial-gradient(ellipse at 50% 0%,rgba(76,29,149,.24),transparent 54%),linear-gradient(145deg,#141b30,#080e1c);
+    box-shadow:0 28px 100px rgba(0,0,0,.72),0 0 46px rgba(34,211,238,.10);
   }
-  .mini-game-head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:15px; }
-  .mini-game-head h2 { margin:0; font-size:18px; letter-spacing:-.3px; }
-  .mini-game-head p { margin:4px 0 0; color:#8792af; font-size:10px; }
-  .mini-game-hud { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin-bottom:12px; }
-  .mini-game-stat { padding:10px 12px; border:1px solid rgba(153,167,208,.12); border-radius:11px; background:rgba(7,12,24,.58); }
-  .mini-game-stat span { display:block; color:#8995b2; font-size:9px; font-weight:800; letter-spacing:.6px; text-transform:uppercase; }
-  .mini-game-stat strong { display:block; margin-top:5px; color:#e7eaff; font-size:22px; font-weight:950; font-variant-numeric:tabular-nums; }
-  .mini-game-arena {
-    position:relative; height:310px; overflow:hidden; border:1px solid rgba(167,139,250,.22);
-    border-radius:15px; background:
-      radial-gradient(circle at 18% 24%,rgba(103,232,249,.12) 0 2px,transparent 3px),
-      radial-gradient(circle at 77% 18%,rgba(196,181,253,.20) 0 2px,transparent 3px),
-      radial-gradient(circle at 42% 76%,rgba(103,232,249,.14) 0 2px,transparent 3px),
-      radial-gradient(ellipse at 50% 50%,rgba(37,48,88,.78),rgba(7,11,24,.98));
-    background-size:100% 100%;
+  .mini-game-head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:13px; }
+  .mini-game-brand { display:flex; align-items:center; gap:11px; min-width:0; }
+  .mini-game-logo { width:42px; height:42px; display:grid; place-items:center; flex:0 0 auto; border:1px solid rgba(103,232,249,.25); border-radius:13px; background:linear-gradient(145deg,rgba(34,211,238,.18),rgba(139,92,246,.23)); color:#a5f3fc; font-size:22px; box-shadow:0 0 24px rgba(34,211,238,.12); }
+  .mini-game-head h2 { margin:0; font-size:18px; letter-spacing:-.4px; }
+  .mini-game-head p { margin:4px 0 0; color:#8492b1; font-size:10px; }
+  .mini-game-hud { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:7px; margin-bottom:9px; }
+  .mini-game-stat { min-width:0; padding:9px 10px; border:1px solid rgba(153,167,208,.12); border-radius:11px; background:rgba(7,12,24,.65); }
+  .mini-game-stat span { display:block; overflow:hidden; color:#8995b2; font-size:8px; font-weight:850; letter-spacing:.7px; text-overflow:ellipsis; text-transform:uppercase; white-space:nowrap; }
+  .mini-game-stat strong { display:block; margin-top:4px; color:#e7eaff; font-size:20px; font-weight:950; font-variant-numeric:tabular-nums; }
+  .mini-game-stat.score strong { color:#a5f3fc; }
+  .mini-game-stat.lives strong { color:#fda4af; letter-spacing:1px; }
+  .mini-game-progress { height:5px; overflow:hidden; margin-bottom:11px; border-radius:20px; background:rgba(148,163,184,.13); }
+  .mini-game-progress span { display:block; width:100%; height:100%; border-radius:inherit; background:linear-gradient(90deg,#22d3ee,#8b5cf6); transition:width .12s linear; }
+  .mini-game-stage { position:relative; overflow:hidden; border:1px solid rgba(103,232,249,.20); border-radius:15px; background:#070d1d; box-shadow:inset 0 0 35px rgba(34,211,238,.05); }
+  #miniGameCanvas { display:block; width:100%; height:360px; touch-action:none; }
+  .mini-game-screen { position:absolute; z-index:4; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; padding:22px; text-align:center; background:rgba(4,8,19,.83); backdrop-filter:blur(7px); }
+  .mini-game-screen[hidden] { display:none; }
+  .mini-game-screen .screen-icon { color:#a5f3fc; font-size:42px; line-height:1; filter:drop-shadow(0 0 20px rgba(34,211,238,.5)); }
+  .mini-game-screen h3 { margin:0; color:#f2f5ff; font-size:25px; font-weight:950; letter-spacing:-.6px; }
+  .mini-game-screen p { max-width:430px; margin:0 0 5px; color:#a8b4cf; font-size:11px; line-height:1.65; }
+  .mini-game-screen .screen-controls { color:#7f91b2; font-size:9px; line-height:1.6; }
+  .mini-game-actions { display:flex; align-items:center; justify-content:space-between; gap:10px; margin:10px 0 6px; }
+  .mini-game-hint { color:#8592af; font-size:9px; line-height:1.5; }
+  .mini-game-pad { display:none; justify-content:center; align-items:center; gap:8px; margin-top:10px; user-select:none; }
+  .mini-game-pad button { width:43px; height:39px; border:1px solid rgba(153,167,208,.18); border-radius:10px; background:rgba(35,47,75,.85); color:#dce7ff; font-size:17px; touch-action:none; }
+  .mini-game-pad button:active,.mini-game-pad button.pressed { border-color:rgba(103,232,249,.55); background:rgba(8,145,178,.3); }
+  .mini-game-footer { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-top:10px; color:#73819f; font-size:9px; }
+  @media(max-width:620px) {
+    .mini-game-panel { padding:13px; }
+    #miniGameCanvas { height:300px; }
+    .mini-game-hud { grid-template-columns:repeat(3,minmax(0,1fr)); }
+    .mini-game-stat strong { font-size:18px; }
+    .mini-game-pad { display:flex; }
+    .mini-game-footer { justify-content:center; text-align:center; }
   }
-  .mini-game-target {
-    position:absolute; z-index:2; width:58px; height:58px; display:grid; place-items:center;
-    padding:0; border:1px solid rgba(224,231,255,.62); border-radius:50%;
-    background:radial-gradient(circle at 35% 28%,#f0abfc,#8b5cf6 55%,#4f46e5);
-    color:#fff; font-size:30px; line-height:1;
-    box-shadow:0 0 0 6px rgba(167,139,250,.10),0 0 28px rgba(167,139,250,.55),inset 0 1px 5px rgba(255,255,255,.5);
-    animation:miniStarPop .16s ease-out both;
-  }
-  .mini-game-target[hidden],.mini-game-ready[hidden] { display:none; }
-  .mini-game-ready {
-    position:absolute; z-index:3; inset:0; display:flex; flex-direction:column; align-items:center;
-    justify-content:center; gap:9px; padding:20px; text-align:center; background:rgba(5,9,20,.78);
-  }
-  .mini-game-ready .ready-star { color:#c4b5fd; font-size:42px; filter:drop-shadow(0 0 18px rgba(167,139,250,.6)); }
-  .mini-game-ready h3 { margin:0; color:#f1f3ff; font-size:21px; }
-  .mini-game-ready p { max-width:370px; margin:0 0 5px; color:#aab4ce; font-size:11px; line-height:1.55; }
-  .mini-game-footer { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-top:12px; color:#8995b2; font-size:10px; }
-  @keyframes miniStarPop { from { opacity:.2; transform:scale(.55); } to { opacity:1; transform:scale(1); } }
-  @media(max-width:540px) { .mini-game-panel { padding:15px; } .mini-game-arena { height:260px; } .mini-game-stat { padding:8px; } .mini-game-stat strong { font-size:19px; } }
-  .header-pill { display: inline-flex; align-items: center; gap: 9px; padding: 9px 13px; border: 1px solid var(--line); border-radius: 999px; background: rgba(17, 22, 38, .8); color: #c4cce2; font-size: 11px; font-weight: 800; letter-spacing: 1.05px; white-space: nowrap; }
-  .header-pill .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 0 rgba(74,222,128,.55); animation: pulseDot 1.9s infinite; }
-  .stats-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 13px; margin-bottom: 15px; }
-  .stat-card { position: relative; overflow: hidden; min-height: 122px; padding: 17px 19px; border: 1px solid var(--line); border-radius: 17px; background: linear-gradient(135deg, rgba(28, 34, 56, .96), rgba(17, 21, 36, .96)); box-shadow: 0 12px 30px rgba(0,0,0,.14); }
-  .stat-card::after { content: ""; position: absolute; width: 130px; height: 130px; right: -40px; top: -55px; border-radius: 50%; background: var(--glow, rgba(167,139,250,.2)); filter: blur(2px); }
-  .stat-card:nth-child(2) { --glow: rgba(103,232,249,.18); }
-  .stat-card:nth-child(3) { --glow: rgba(74,222,128,.15); }
-  .stat-top { display: flex; align-items: center; justify-content: space-between; color: #aab4ce; font-size: 12px; font-weight: 650; }
-  .stat-icon { width: 29px; height: 29px; display: grid; place-items: center; border-radius: 10px; background: rgba(167,139,250,.14); color: #c4b5fd; font-size: 15px; }
-  .stat-card:nth-child(2) .stat-icon { background: rgba(103,232,249,.12); color: var(--cyan); }
-  .stat-card:nth-child(3) .stat-icon { background: rgba(74,222,128,.12); color: var(--green); }
-  .stat-value { position: relative; z-index: 1; margin-top: 9px; font-size: 29px; font-weight: 850; letter-spacing: -.8px; line-height: 1; font-variant-numeric: tabular-nums; }
-  .stat-sub { position: relative; z-index: 1; margin-top: 7px; color: #8792af; font-size: 11px; }
-  .panel { border: 1px solid var(--line); border-radius: 18px; background: var(--panel); box-shadow: 0 16px 42px rgba(0,0,0,.18); backdrop-filter: blur(16px); }
-  .leaderboard-panel { padding: 17px 18px 15px; margin-bottom: 15px; }
-  .section-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 13px; }
-  .section-title { margin: 0; font-size: 15px; font-weight: 800; letter-spacing: -.2px; }
-  .section-subtitle { margin: 4px 0 0; color: var(--muted); font-size: 11px; }
-  .section-tag { padding: 6px 9px; border: 1px solid rgba(167,139,250,.2); border-radius: 999px; color: #c4b5fd; background: rgba(124,58,237,.11); font-size: 10px; font-weight: 800; letter-spacing: .6px; white-space: nowrap; }
-  #leaderboard { display: grid; gap: 7px; }
-  .rank-row { position: relative; overflow: hidden; display: grid; grid-template-columns: 31px minmax(120px, 1fr) minmax(90px, 170px) auto; align-items: center; gap: 12px; min-height: 54px; padding: 8px 11px; border: 1px solid rgba(153, 167, 208, .09); border-radius: 12px; background: rgba(12, 17, 31, .75); }
-  .rank-number { width: 27px; height: 27px; display: grid; place-items: center; border-radius: 9px; color: #aab4ce; background: rgba(148,163,184,.1); font-size: 11px; font-weight: 900; }
-  .rank-row:nth-child(1) .rank-number { color: #1d1535; background: linear-gradient(135deg, #f8d878, #b78aef); }
-  .rank-row:nth-child(2) .rank-number { color: #10233a; background: linear-gradient(135deg, #d5e7f6, #8ca9c8); }
-  .rank-row:nth-child(3) .rank-number { color: #321b12; background: linear-gradient(135deg, #eab38b, #b77c55); }
-  .rank-main { min-width: 0; }
-  .rank-name { overflow: hidden; color: #edf1ff; font-size: 12px; font-weight: 750; text-overflow: ellipsis; white-space: nowrap; }
-  .rank-accounts { margin-top: 3px; color: #7f8aa8; font-size: 10px; }
-  .rank-track { height: 5px; overflow: hidden; border-radius: 20px; background: rgba(148,163,184,.12); }
-  .rank-track span { display: block; height: 100%; width: 0; border-radius: inherit; background: linear-gradient(90deg, #8b5cf6, #67e8f9); transition: width .65s cubic-bezier(.2,.8,.2,1); }
-  .rank-points { min-width: 75px; text-align: right; color: #c4b5fd; font-size: 12px; font-weight: 850; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .rank-points small { color: #7783a0; font-size: 9px; font-weight: 600; }
-  .empty-rank { padding: 13px; border: 1px dashed rgba(153,167,208,.16); border-radius: 12px; color: #7f8aa8; text-align: center; font-size: 11px; }
-  .streams-panel { padding: 18px; margin-bottom: 15px; }
-  .stream-head { align-items: center; }
-  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
-  .control-select, input { min-height: 40px; padding: 9px 12px; border: 1px solid rgba(153,167,208,.17); border-radius: 10px; outline: none; background: #0e1425; color: var(--text); font-size: 12px; }
-  .control-select:focus, input:focus { border-color: rgba(167,139,250,.7); box-shadow: 0 0 0 3px rgba(124,58,237,.13); }
-  #accountSelect { min-width: 145px; }
-  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 39px; padding: 9px 13px; border-radius: 10px; font-size: 11px; font-weight: 750; letter-spacing: .1px; white-space: nowrap; }
-  .btn-primary { background: linear-gradient(135deg, #8b5cf6, #6d36d9); box-shadow: 0 6px 16px rgba(109,54,217,.22); }
-  .btn-quiet { border: 1px solid rgba(153,167,208,.14); background: rgba(39,47,70,.85); color: #d7def2; }
-  .btn-green { background: linear-gradient(135deg, #22c55e, #15803d); }
-  .btn-orange { background: linear-gradient(135deg, #f59e0b, #b45309); }
-  .btn-red { border: 1px solid rgba(251,113,133,.18); background: rgba(190, 43, 74, .82); }
-  .add-row { display: flex; gap: 8px; margin-bottom: 9px; }
-  .add-row input { flex: 1; min-width: 130px; }
-  #err { min-height: 17px; margin: 0 0 8px; color: #fda4af; font-size: 11px; }
-  .action-row { padding-bottom: 13px; border-bottom: 1px solid var(--line); }
-  #list { display: grid; gap: 9px; margin-top: 13px; }
-  .item { position: relative; overflow: hidden; display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 16px; padding: 14px 15px; border: 1px solid rgba(153,167,208,.13); border-radius: 14px; background: linear-gradient(110deg, rgba(27,34,55,.94), rgba(16,22,38,.96)); box-shadow: 0 7px 22px rgba(0,0,0,.12); transition: border-color .2s ease, transform .2s ease, box-shadow .2s ease; }
-  .item::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: linear-gradient(180deg, #a78bfa, #67e8f9); opacity: .9; }
-  .item:hover { transform: translateY(-1px); border-color: rgba(167,139,250,.28); box-shadow: 0 11px 26px rgba(0,0,0,.2); }
-  .channel-info { min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; }
-  .name { max-width: 100%; overflow-wrap: anywhere; color: #f2f4ff; font-size: 14px; font-weight: 850; letter-spacing: -.1px; }
-  .channel-metrics { display: flex; flex-wrap: wrap; gap: 7px; flex-basis: 100%; margin-top: 3px; }
-  .account-lines { flex-direction: column; }
-  .account-line { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 9px; width: fit-content; max-width: 100%; padding: 6px 9px; border: 1px solid rgba(153,167,208,.1); border-radius: 9px; background: rgba(8,13,25,.54); color: #c8d0e6; font-size: 10px; }
-  .account-label { color: #aeb8d2; font-size: 10px; font-weight: 800; }
-  .account-details { color: #8d99b7; font-size: 10px; }
-  .live-status { display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px; border: 1px solid transparent; border-radius: 999px; font-size: 9px; font-weight: 900; letter-spacing: .7px; white-space: nowrap; }
-  .live-status.live { border-color: rgba(74,222,128,.19); background: rgba(22,163,74,.14); color: #6ee7a0; }
-  .live-status.live::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #4ade80; box-shadow: 0 0 9px rgba(74,222,128,.75); }
-  .live-status.offline { border-color: rgba(251,113,133,.18); background: rgba(190,24,93,.13); color: #fda4af; }
-  .live-status.offline::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #fb7185; }
-  .live-status.checking { border-color: rgba(167,139,250,.18); background: rgba(124,58,237,.13); color: #c4b5fd; }
-  .live-status.checking::before { content: ""; width: 6px; height: 6px; border: 1px solid #c4b5fd; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
-  .live-status.unknown { border-color: rgba(251,191,36,.18); background: rgba(180,83,9,.13); color: #fcd34d; }
-  .balance { color: #c4b5fd; }
-  .session-earned { color: #6ee7a0; }
-  .channel-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
-  .channel-actions .btn { min-height: 34px; padding: 7px 10px; font-size: 10px; }
-  .empty { padding: 22px 14px; border: 1px dashed rgba(153,167,208,.17); border-radius: 13px; color: #8490ad; text-align: center; font-size: 12px; }
-  .hint-strip { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px; margin-top: 12px; }
-  .hint { padding: 9px 11px; border: 1px solid rgba(153,167,208,.08); border-radius: 10px; background: rgba(8,13,25,.36); color: #7f8aa7; font-size: 10px; line-height: 1.5; }
-  .bottom-panel { padding: 16px 18px; }
-  #log { height: 160px; overflow-y: auto; padding: 7px; border: 1px solid rgba(153,167,208,.1); border-radius: 11px; background: rgba(7,11,21,.78); font: 10px/1.5 Consolas, monospace; }
-  #log .log-row { display: flex; gap: 9px; padding: 4px 6px; border-bottom: 1px solid rgba(153,167,208,.06); color: #b6c0d8; }
-  #log .log-row.problem { border-left: 2px solid #fb7185; background: rgba(190,24,93,.10); color: #fda4af; font-weight: 650; }
-  #log .log-row.problem .t { color: #fb7185; }
-  #log .t { color: #68748f; white-space: nowrap; }
-  .log-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 9px; }
-  #dataFile { margin-top: 10px; color: #66728e; word-break: break-word; }
-  .modal-backdrop { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; padding: 18px; background: rgba(3,5,12,.78); backdrop-filter: blur(10px); }
-  .modal-backdrop[hidden] { display: none; }
-  .modal { width: min(660px,100%); max-height: 90vh; overflow-y: auto; padding: 21px; border: 1px solid rgba(167,139,250,.22); border-radius: 18px; background: linear-gradient(145deg,#171d30,#101525); box-shadow: 0 25px 90px rgba(0,0,0,.62); }
-  .modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
-  .modal-head h2 { margin: 0; font-size: 17px; }
-  .settings-block { margin: 10px 0; padding: 14px; border: 1px solid rgba(153,167,208,.11); border-radius: 13px; background: rgba(7,12,24,.4); }
-  .settings-block > strong { display: block; margin-bottom: 10px; color: #e4e9fa; font-size: 12px; }
-  .settings-block small { display: block; margin-top: 6px; color: #818daa; font-size: 10px; line-height: 1.55; }
-  .settings-line { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin: 9px 0; color: #cbd4ea; font-size: 11px; }
-  .settings-line label { display: flex; align-items: center; gap: 9px; cursor: pointer; }
-  input[type="checkbox"] { width: 16px; height: 16px; accent-color: #8b5cf6; }
-  .settings-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-
-  .giveaway-panel { padding:17px 18px; margin-bottom:15px; }
-  .giveaway-top { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:12px; }
-  .giveaway-toggle { display:flex; align-items:center; gap:9px; color:#e4e9fa; font-size:12px; font-weight:800; }
-  .giveaway-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px 12px; }
-  .giveaway-field { display:flex; flex-direction:column; gap:5px; color:#aeb8d2; font-size:10px; font-weight:750; }
-  .giveaway-field input { width:100%; min-width:0; }
-  .giveaway-help { margin:10px 0; color:#818daa; font-size:10px; line-height:1.55; }
-  .giveaway-account-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin-top:12px; }
-  .giveaway-account { min-width:0; padding:10px 11px; border:1px solid rgba(153,167,208,.1); border-radius:11px; background:rgba(8,13,25,.54); }
-  .giveaway-account strong { display:block; color:#dce4fa; font-size:11px; }
-  .giveaway-account span { display:block; margin-top:4px; color:#93a0bd; font-size:10px; overflow-wrap:anywhere; }
-  #giveawayHistory { display:grid; gap:5px; margin-top:10px; }
-  .giveaway-history-row { padding:7px 9px; border:1px solid rgba(153,167,208,.08); border-radius:8px; color:#99a5c1; font-size:10px; overflow-wrap:anywhere; }
-  .giveaway-save-row { display:flex; justify-content:flex-end; margin-top:10px; }
-  .win-modal { border-color:rgba(250,204,21,.45); box-shadow:0 25px 90px rgba(0,0,0,.62), 0 0 38px rgba(250,204,21,.12); }
-  .win-title { margin:2px 0 9px; color:#fde68a; font-size:24px; font-weight:950; text-align:center; }
-  .win-details { color:#d7def2; text-align:center; font-size:12px; line-height:1.6; margin-bottom:14px; }
-  .win-message-label { display:block; color:#cbd4ea; font-size:11px; font-weight:750; margin:10px 0 6px; }
-  #winMessage { width:100%; min-height:72px; resize:vertical; padding:10px; border:1px solid rgba(153,167,208,.17); border-radius:10px; outline:none; background:#0e1425; color:var(--text); font:inherit; font-size:12px; line-height:1.5; }
-  .win-actions { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:8px; margin-top:12px; }
-  @media(max-width:620px){ .giveaway-grid,.giveaway-account-grid { grid-template-columns:1fr; } }
-
-  .points-fly { position: fixed; z-index: 50; pointer-events: none; padding: 7px 10px; border: 1px solid rgba(110,231,183,.55); border-radius: 999px; background: linear-gradient(135deg,rgba(16,185,129,.96),rgba(8,145,178,.96)); color: #f0fdfa; font-size: 11px; font-weight: 950; letter-spacing: .2px; box-shadow: 0 7px 25px rgba(16,185,129,.27); white-space: nowrap; }
-  .rank-row.gain { border-color: rgba(103,232,249,.55); box-shadow: 0 0 0 1px rgba(103,232,249,.1), 0 0 24px rgba(103,232,249,.08); }
-  .rank-row.gain .rank-points { color: #6ee7b7; }
-  @keyframes pulseDot { 0% { box-shadow: 0 0 0 0 rgba(74,222,128,.55); } 70% { box-shadow: 0 0 0 7px rgba(74,222,128,0); } 100% { box-shadow: 0 0 0 0 rgba(74,222,128,0); } }
+  @media(prefers-reduced-motion:reduce) { .mini-game-progress span { transition:none; } }
+    @keyframes pulseDot { 0% { box-shadow: 0 0 0 0 rgba(74,222,128,.55); } 70% { box-shadow: 0 0 0 7px rgba(74,222,128,0); } 100% { box-shadow: 0 0 0 0 rgba(74,222,128,0); } }
   @keyframes spin { to { transform: rotate(360deg); } }
   @media (max-width: 850px) {
     body { padding: 18px 14px 25px; }
@@ -3497,24 +3379,41 @@ const HTML = `<!DOCTYPE html>
 <div id="miniGameOverlay" class="modal-backdrop mini-game-backdrop" hidden>
   <section class="mini-game-panel" role="dialog" aria-modal="true" aria-labelledby="miniGameTitle">
     <div class="mini-game-head">
-      <div><h2 id="miniGameTitle">✦ Nebula Star Catch</h2><p>Das geheime Twitch-Claimer-Minispiel</p></div>
+      <div class="mini-game-brand">
+        <div class="mini-game-logo">✦</div>
+        <div><h2 id="miniGameTitle">NEBULA DRIFT</h2><p>ARCADE · STERNENFELD-EXPEDITION</p></div>
+      </div>
       <button class="btn btn-quiet" id="miniGameClose" type="button">Schließen</button>
     </div>
     <div class="mini-game-hud">
-      <div class="mini-game-stat"><span>Zeit</span><strong id="miniGameTime">30</strong></div>
-      <div class="mini-game-stat"><span>Sterne</span><strong id="miniGameScore">0</strong></div>
+      <div class="mini-game-stat score"><span>Punkte</span><strong id="miniGameScore">0</strong></div>
+      <div class="mini-game-stat"><span>Zeit</span><strong id="miniGameTime">60</strong></div>
+      <div class="mini-game-stat"><span>Welle</span><strong id="miniGameWave">1</strong></div>
+      <div class="mini-game-stat lives"><span>Leben</span><strong id="miniGameLives">♥♥♥</strong></div>
       <div class="mini-game-stat"><span>Rekord</span><strong id="miniGameBest">0</strong></div>
     </div>
-    <div class="mini-game-arena" id="miniGameArena" aria-label="Spielfeld zum Sternefangen">
-      <button class="mini-game-target" id="miniGameTarget" type="button" aria-label="Stern fangen" hidden>✦</button>
-      <div class="mini-game-ready" id="miniGameReady">
-        <div class="ready-star">✦</div>
-        <h3 id="miniGameHeadline">Bereit?</h3>
-        <p id="miniGameInstruction">Fange in 30 Sekunden so viele Sterne wie möglich. Der Stern springt nach jedem Treffer an eine neue Stelle.</p>
-        <button class="btn btn-primary" id="miniGameStartButton" type="button">Spiel starten</button>
+    <div class="mini-game-progress"><span id="miniGameProgress"></span></div>
+    <div class="mini-game-stage" id="miniGameStage">
+      <canvas id="miniGameCanvas" aria-label="Nebula Drift Spielfeld"></canvas>
+      <div class="mini-game-screen" id="miniGameScreen">
+        <div class="screen-icon" id="miniGameScreenIcon">✦</div>
+        <h3 id="miniGameHeadline">Bereit zum Abheben?</h3>
+        <p id="miniGameInstruction">Steuere dein Schiff, sammle Sternenenergie und weiche Asteroiden aus. Halte 60 Sekunden durch und knacke deinen Rekord!</p>
+        <div class="screen-controls">STEUERUNG: WASD oder PFEILTASTEN · Auf Mobilgeräten die Richtungstasten nutzen</div>
+        <button class="btn btn-primary" id="miniGameStartButton" type="button">Expedition starten</button>
       </div>
     </div>
-    <div class="mini-game-footer"><span>Nur klicken – keine Auswirkung auf Twitch oder deine Statistiken.</span><span>Rekord gilt für diese App-Sitzung</span></div>
+    <div class="mini-game-actions">
+      <span class="mini-game-hint">✦ Sternenenergie = Punkte · ◈ Schild = Schutz · Asteroiden kosten Leben</span>
+      <button class="btn btn-quiet" id="miniGamePauseButton" type="button">Ⅱ Pause</button>
+    </div>
+    <div class="mini-game-pad" id="miniGamePad" aria-label="Touch-Steuerung">
+      <button type="button" data-dir="up" aria-label="Nach oben">▲</button>
+      <button type="button" data-dir="left" aria-label="Nach links">◀</button>
+      <button type="button" data-dir="down" aria-label="Nach unten">▼</button>
+      <button type="button" data-dir="right" aria-label="Nach rechts">▶</button>
+    </div>
+    <div class="mini-game-footer"><span>Jede Runde läuft nur lokal im Dashboard.</span><span>Highscore gilt bis zum Schließen der App.</span></div>
   </section>
 </div>
 
@@ -3525,36 +3424,96 @@ const HTML = `<!DOCTYPE html>
   const previousChannelTotals = new Map();
   let firstStateReceived = false;
 
-  const MINI_GAME_DURATION_MS = 30000;
+  const MINI_GAME_DURATION_MS = 60000;
   let secretTitleClicks = 0;
   let secretTitleResetTimer = null;
-  let miniGameTimer = null;
-  let miniGameMoveTimer = null;
-  let miniGameEndsAt = 0;
-  let miniGameScore = 0;
   let miniGameBestScore = 0;
-  let miniGameActive = false;
+  let miniGamePhase = 'ready';
+  let miniGameFrame = 0;
+  let miniGameLastFrameAt = 0;
+  let miniGameCanvas = null;
+  let miniGameContext = null;
+  let miniGameWidth = 0;
+  let miniGameHeight = 0;
+  let miniGameState = null;
+  const miniGameKeys = { up:false, down:false, left:false, right:false };
+  let miniGameStars = [];
 
-  function clearMiniGameTimers() {
-    if (miniGameTimer) clearInterval(miniGameTimer);
-    if (miniGameMoveTimer) clearInterval(miniGameMoveTimer);
-    miniGameTimer = null;
-    miniGameMoveTimer = null;
+  function createMiniGameState() {
+    return {
+      phase:'ready', elapsed:0, score:0, lives:3, shields:0, wave:1, combo:0,
+      comboUntil:0, lastCollectAt:-10, pickupSpawn:0, hazardSpawn:0, shieldSpawn:0,
+      player:{x:miniGameWidth/2,y:miniGameHeight*.76,radius:13,speed:255,invulnerable:0},
+      objects:[], particles:[]
+    };
+  }
+
+  function clearMiniGameInput() {
+    Object.keys(miniGameKeys).forEach(key => { miniGameKeys[key] = false; });
+    document.querySelectorAll('.mini-game-pad button').forEach(button => button.classList.remove('pressed'));
+  }
+
+  function updateMiniGameHud() {
+    if (!miniGameState) return;
+    $('miniGameScore').textContent = String(miniGameState.score);
+    $('miniGameTime').textContent = String(Math.max(0, Math.ceil((MINI_GAME_DURATION_MS/1000)-miniGameState.elapsed)));
+    $('miniGameWave').textContent = String(miniGameState.wave);
+    $('miniGameLives').textContent = '♥'.repeat(Math.max(0,miniGameState.lives)) + '♡'.repeat(Math.max(0,3-miniGameState.lives));
+    $('miniGameBest').textContent = String(miniGameBestScore);
+    $('miniGameProgress').style.width = Math.max(0,100-(miniGameState.elapsed/(MINI_GAME_DURATION_MS/1000))*100) + '%';
+  }
+
+  function showMiniGameScreen(icon, heading, message, buttonText) {
+    $('miniGameScreenIcon').textContent = icon;
+    $('miniGameHeadline').textContent = heading;
+    $('miniGameInstruction').textContent = message;
+    $('miniGameStartButton').textContent = buttonText;
+    $('miniGameScreen').hidden = false;
+  }
+
+  function resizeMiniGameCanvas() {
+    if (!miniGameCanvas) return;
+    const rect = miniGameCanvas.getBoundingClientRect();
+    const dpr = Math.min(2,window.devicePixelRatio || 1);
+    miniGameWidth = Math.max(280,rect.width);
+    miniGameHeight = Math.max(240,rect.height);
+    miniGameCanvas.width = Math.round(miniGameWidth*dpr);
+    miniGameCanvas.height = Math.round(miniGameHeight*dpr);
+    miniGameContext = miniGameCanvas.getContext('2d');
+    miniGameContext.setTransform(dpr,0,0,dpr,0,0);
+    miniGameStars = Array.from({length:72},() => ({
+      x:Math.random()*miniGameWidth,
+      y:Math.random()*miniGameHeight,
+      size:.35+Math.random()*1.35,
+      speed:8+Math.random()*22,
+      alpha:.2+Math.random()*.65
+    }));
+    if (miniGameState && miniGameState.player) {
+      miniGameState.player.x = Math.min(miniGameWidth-18,Math.max(18,miniGameState.player.x));
+      miniGameState.player.y = Math.min(miniGameHeight-18,Math.max(18,miniGameState.player.y));
+    }
+    drawMiniGame(0);
   }
 
   function openMiniGame() {
-    clearMiniGameTimers();
-    miniGameActive = false;
+    stopMiniGameLoop();
+    miniGameCanvas = $('miniGameCanvas');
+    miniGameState = createMiniGameState();
+    miniGamePhase = 'ready';
     $('miniGameOverlay').hidden = false;
-    $('miniGameReady').hidden = false;
-    $('miniGameTarget').hidden = true;
-    $('miniGameHeadline').textContent = 'Bereit?';
-    $('miniGameInstruction').textContent = 'Fange in 30 Sekunden so viele Sterne wie möglich. Der Stern springt nach jedem Treffer an eine neue Stelle.';
-    $('miniGameStartButton').textContent = 'Spiel starten';
-    $('miniGameTime').textContent = '30';
-    $('miniGameScore').textContent = '0';
-    $('miniGameBest').textContent = String(miniGameBestScore);
+    $('miniGamePauseButton').textContent = 'Ⅱ Pause';
+    clearMiniGameInput();
+    resizeMiniGameCanvas();
+    updateMiniGameHud();
+    showMiniGameScreen('✦','Bereit zum Abheben?','Sammle Sternenenergie, weiche Asteroiden aus und sichere dir Schutzschilde. Halte 60 Sekunden durch; jede neue Welle wird schneller!','Expedition starten');
     $('miniGameStartButton').focus();
+  }
+
+  function stopMiniGameLoop() {
+    if (miniGameFrame) cancelAnimationFrame(miniGameFrame);
+    miniGameFrame = 0;
+    miniGameLastFrameAt = 0;
+    clearMiniGameInput();
   }
 
   function registerSecretTitleClick() {
@@ -3569,84 +3528,324 @@ const HTML = `<!DOCTYPE html>
     secretTitleResetTimer = setTimeout(() => {
       secretTitleClicks = 0;
       secretTitleResetTimer = null;
-    }, 3500);
+    },3500);
   }
 
   const secretGameTrigger = $('secretGameTrigger');
-  secretGameTrigger.addEventListener('click', registerSecretTitleClick);
-  secretGameTrigger.addEventListener('keydown', (event) => {
+  secretGameTrigger.addEventListener('click',registerSecretTitleClick);
+  secretGameTrigger.addEventListener('keydown',(event) => {
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
       registerSecretTitleClick();
     }
   });
 
-  function moveMiniGameTarget() {
-    const arena = $('miniGameArena');
-    const target = $('miniGameTarget');
-    const maxX = Math.max(0, arena.clientWidth - target.offsetWidth - 18);
-    const maxY = Math.max(0, arena.clientHeight - target.offsetHeight - 18);
-    target.style.left = (9 + Math.random() * maxX) + 'px';
-    target.style.top = (9 + Math.random() * maxY) + 'px';
-    target.hidden = false;
+  function spawnMiniGameObject(type) {
+    const radius = type === 'meteor' ? 13+Math.random()*11 : (type === 'shield' ? 11 : 9);
+    const wave = miniGameState.wave;
+    miniGameState.objects.push({
+      type,
+      x:radius+Math.random()*Math.max(1,miniGameWidth-radius*2),
+      y:-radius-4,
+      radius,
+      vx:(Math.random()-.5)*(type==='meteor'?46:18),
+      vy:type==='meteor' ? 105+wave*17+Math.random()*35 : 72+wave*11+Math.random()*28,
+      rotation:Math.random()*Math.PI*2,
+      spin:(Math.random()-.5)*2.2,
+      phase:Math.random()*Math.PI*2
+    });
   }
 
-  function finishMiniGame() {
-    if (!miniGameActive) return;
-    miniGameActive = false;
-    clearMiniGameTimers();
-    $('miniGameTarget').hidden = true;
-    $('miniGameTime').textContent = '0';
-    $('miniGameHeadline').textContent = miniGameScore > 0 ? 'Stark gespielt!' : 'Zeit vorbei!';
-    $('miniGameInstruction').textContent = 'Du hast ' + miniGameScore + ' Sterne gefangen. Noch eine Runde?';
-    $('miniGameStartButton').textContent = 'Nochmal spielen';
-    $('miniGameBest').textContent = String(miniGameBestScore);
-    $('miniGameReady').hidden = false;
-    $('miniGameStartButton').focus();
+  function addMiniGameParticles(x,y,count,color) {
+    for(let i=0;i<count;i++){
+      const angle=Math.random()*Math.PI*2;
+      const speed=35+Math.random()*135;
+      miniGameState.particles.push({
+        x,y,vx:Math.cos(angle)*speed,vy:Math.sin(angle)*speed,
+        life:.35+Math.random()*.55,maxLife:.9,size:1.5+Math.random()*3,color
+      });
+    }
+  }
+
+  function collectMiniGameObject(object) {
+    if(object.type==='shield'){
+      miniGameState.shields=Math.min(2,miniGameState.shields+1);
+      miniGameState.score+=5;
+      addMiniGameParticles(object.x,object.y,15,'#67e8f9');
+      return;
+    }
+    if(miniGameState.elapsed-miniGameState.lastCollectAt<=1.8) miniGameState.combo+=1;
+    else miniGameState.combo=1;
+    miniGameState.lastCollectAt=miniGameState.elapsed;
+    miniGameState.comboUntil=miniGameState.elapsed+1.8;
+    const points=10+Math.min(5,miniGameState.combo-1)*3;
+    miniGameState.score+=points;
+    addMiniGameParticles(object.x,object.y,12,'#c4b5fd');
+  }
+
+  function hitMiniGameHazard(object) {
+    if(miniGameState.player.invulnerable>0) return;
+    if(miniGameState.shields>0){
+      miniGameState.shields-=1;
+      addMiniGameParticles(object.x,object.y,22,'#67e8f9');
+    } else {
+      miniGameState.lives-=1;
+      miniGameState.combo=0;
+      miniGameState.player.invulnerable=1.25;
+      addMiniGameParticles(miniGameState.player.x,miniGameState.player.y,18,'#fb7185');
+    }
+    object.remove=true;
+    updateMiniGameHud();
+    if(miniGameState.lives<=0) finishMiniGame();
+  }
+
+  function updateMiniGame(delta) {
+    const state=miniGameState;
+    state.elapsed+=delta;
+    state.wave=Math.min(4,1+Math.floor(state.elapsed/15));
+    const player=state.player;
+    const dx=(miniGameKeys.right?1:0)-(miniGameKeys.left?1:0);
+    const dy=(miniGameKeys.down?1:0)-(miniGameKeys.up?1:0);
+    const length=Math.hypot(dx,dy)||1;
+    player.x=Math.max(player.radius,Math.min(miniGameWidth-player.radius,player.x+(dx/length)*player.speed*delta));
+    player.y=Math.max(player.radius,Math.min(miniGameHeight-player.radius,player.y+(dy/length)*player.speed*delta));
+    player.invulnerable=Math.max(0,player.invulnerable-delta);
+
+    state.pickupSpawn+=delta;
+    state.hazardSpawn+=delta;
+    state.shieldSpawn+=delta;
+    if(state.pickupSpawn>=.82){
+      state.pickupSpawn=0;
+      spawnMiniGameObject('orb');
+    }
+    const hazardInterval=Math.max(.72,2.15-(state.wave-1)*.34);
+    if(state.hazardSpawn>=hazardInterval){
+      state.hazardSpawn=0;
+      spawnMiniGameObject('meteor');
+    }
+    if(state.shieldSpawn>=12 && state.shields<2){
+      state.shieldSpawn=0;
+      spawnMiniGameObject('shield');
+    }
+
+    for(const object of state.objects){
+      object.x+=object.vx*delta+Math.sin(state.elapsed*1.7+object.phase)*8*delta;
+      object.y+=object.vy*delta;
+      object.rotation+=object.spin*delta;
+      const distance=Math.hypot(object.x-player.x,object.y-player.y);
+      if(distance<object.radius+player.radius*.78){
+        if(object.type==='meteor') hitMiniGameHazard(object);
+        else { collectMiniGameObject(object); object.remove=true; }
+      }
+      if(object.y>miniGameHeight+object.radius+8 || object.x<-40 || object.x>miniGameWidth+40) object.remove=true;
+    }
+    state.objects=state.objects.filter(object=>!object.remove);
+
+    for(const particle of state.particles){
+      particle.x+=particle.vx*delta;
+      particle.y+=particle.vy*delta;
+      particle.vx*=Math.pow(.08,delta);
+      particle.vy*=Math.pow(.08,delta);
+      particle.life-=delta;
+    }
+    state.particles=state.particles.filter(particle=>particle.life>0);
+    if(state.elapsed>state.comboUntil) state.combo=0;
+    updateMiniGameHud();
+    if(state.elapsed>=MINI_GAME_DURATION_MS/1000) finishMiniGame();
+  }
+
+  function drawMiniGame(time) {
+    if(!miniGameContext) return;
+    const ctx=miniGameContext;
+    const width=miniGameWidth,height=miniGameHeight;
+    ctx.clearRect(0,0,width,height);
+    const bg=ctx.createLinearGradient(0,0,width,height);
+    bg.addColorStop(0,'#101d39'); bg.addColorStop(.52,'#0a1228'); bg.addColorStop(1,'#080d1b');
+    ctx.fillStyle=bg; ctx.fillRect(0,0,width,height);
+
+    for(const star of miniGameStars){
+      const twinkle=.55+.45*Math.sin(time*.0015+star.x);
+      ctx.globalAlpha=star.alpha*twinkle;
+      ctx.fillStyle='#dbeafe';
+      ctx.beginPath(); ctx.arc(star.x,star.y,star.size,0,Math.PI*2); ctx.fill();
+    }
+    ctx.globalAlpha=1;
+    ctx.strokeStyle='rgba(103,232,249,.055)';
+    ctx.lineWidth=1;
+    for(let x=0;x<width;x+=42){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,height);ctx.stroke();}
+    for(let y=0;y<height;y+=42){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(width,y);ctx.stroke();}
+
+    if(!miniGameState) return;
+    for(const object of miniGameState.objects){
+      ctx.save();ctx.translate(object.x,object.y);ctx.rotate(object.rotation);
+      if(object.type==='meteor'){
+        const r=object.radius;
+        ctx.shadowBlur=14;ctx.shadowColor='rgba(251,146,60,.55)';
+        const gradient=ctx.createRadialGradient(-r*.3,-r*.35,2,0,0,r*1.2);
+        gradient.addColorStop(0,'#fcd6a5');gradient.addColorStop(.35,'#9b806f');gradient.addColorStop(1,'#3f465d');
+        ctx.fillStyle=gradient;ctx.beginPath();
+        for(let i=0;i<9;i++){
+          const a=(Math.PI*2/9)*i;
+          const variation=.78+.22*Math.sin(i*12.7+object.phase);
+          const x=Math.cos(a)*r*variation,y=Math.sin(a)*r*variation;
+          if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);
+        }
+        ctx.closePath();ctx.fill();ctx.shadowBlur=0;
+        ctx.strokeStyle='rgba(255,230,200,.22)';ctx.lineWidth=1;ctx.stroke();
+      }else if(object.type==='shield'){
+        ctx.shadowBlur=18;ctx.shadowColor='#22d3ee';ctx.fillStyle='#a5f3fc';
+        ctx.beginPath();ctx.moveTo(0,-object.radius);ctx.lineTo(object.radius*.8,0);ctx.lineTo(0,object.radius);ctx.lineTo(-object.radius*.8,0);ctx.closePath();ctx.fill();
+        ctx.fillStyle='#0e7490';ctx.font='bold 11px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('S',0,0);
+      }else{
+        ctx.shadowBlur=18;ctx.shadowColor='#c4b5fd';
+        ctx.fillStyle='#e9d5ff';ctx.beginPath();
+        for(let i=0;i<10;i++){
+          const a=-Math.PI/2+i*Math.PI/5;
+          const r=object.radius*(i%2===0?1:.45);
+          if(i===0)ctx.moveTo(Math.cos(a)*r,Math.sin(a)*r);else ctx.lineTo(Math.cos(a)*r,Math.sin(a)*r);
+        }
+        ctx.closePath();ctx.fill();ctx.shadowBlur=0;
+      }
+      ctx.restore();
+    }
+
+    for(const particle of miniGameState.particles){
+      ctx.globalAlpha=Math.max(0,particle.life/particle.maxLife);
+      ctx.fillStyle=particle.color;ctx.beginPath();ctx.arc(particle.x,particle.y,particle.size,0,Math.PI*2);ctx.fill();
+    }
+    ctx.globalAlpha=1;
+
+    const player=miniGameState.player;
+    if(player.invulnerable<=0 || Math.floor(time/90)%2===0){
+      ctx.save();ctx.translate(player.x,player.y);
+      if(miniGameState.shields>0){
+        ctx.strokeStyle='rgba(103,232,249,.75)';ctx.lineWidth=2;ctx.shadowBlur=15;ctx.shadowColor='#22d3ee';
+        ctx.beginPath();ctx.arc(0,0,player.radius+8+Math.sin(time*.008)*2,0,Math.PI*2);ctx.stroke();
+      }
+      ctx.shadowBlur=20;ctx.shadowColor='#a78bfa';
+      const ship=ctx.createLinearGradient(0,-19,0,17);
+      ship.addColorStop(0,'#f0abfc');ship.addColorStop(.48,'#a5f3fc');ship.addColorStop(1,'#6366f1');
+      ctx.fillStyle=ship;ctx.beginPath();ctx.moveTo(0,-18);ctx.lineTo(14,14);ctx.lineTo(0,8);ctx.lineTo(-14,14);ctx.closePath();ctx.fill();
+      ctx.shadowBlur=9;ctx.shadowColor='#22d3ee';ctx.fillStyle='#67e8f9';
+      ctx.beginPath();ctx.ellipse(0,16,4,7+Math.sin(time*.025)*2,0,0,Math.PI*2);ctx.fill();
+      ctx.fillStyle='#312e81';ctx.beginPath();ctx.ellipse(0,-4,4,6,0,0,Math.PI*2);ctx.fill();
+      ctx.restore();
+    }
+    if(miniGameState.combo>1 && miniGameState.comboUntil>miniGameState.elapsed){
+      ctx.fillStyle='#c4b5fd';ctx.font='900 12px sans-serif';ctx.textAlign='center';
+      ctx.fillText('COMBO x'+miniGameState.combo,player.x,player.y-28);
+    }
+    if(miniGameState.shields>0){
+      ctx.fillStyle='#a5f3fc';ctx.font='bold 10px sans-serif';ctx.textAlign='left';
+      ctx.fillText('SCHILD '+miniGameState.shields,10,height-12);
+    }
+  }
+
+  function miniGameLoop(timestamp) {
+    if(miniGamePhase!=='running') return;
+    const delta=Math.min(.034,Math.max(0,(timestamp-miniGameLastFrameAt)/1000));
+    miniGameLastFrameAt=timestamp;
+    updateMiniGame(delta);
+    drawMiniGame(timestamp);
+    if(miniGamePhase==='running') miniGameFrame=requestAnimationFrame(miniGameLoop);
   }
 
   function startMiniGame() {
-    clearMiniGameTimers();
-    miniGameScore = 0;
-    miniGameActive = true;
-    miniGameEndsAt = Date.now() + MINI_GAME_DURATION_MS;
-    $('miniGameScore').textContent = '0';
-    $('miniGameTime').textContent = '30';
-    $('miniGameReady').hidden = true;
-    moveMiniGameTarget();
-    miniGameTimer = setInterval(() => {
-      const remaining = Math.max(0, miniGameEndsAt - Date.now());
-      $('miniGameTime').textContent = String(Math.ceil(remaining / 1000));
-      if (remaining <= 0) finishMiniGame();
-    }, 100);
-    miniGameMoveTimer = setInterval(moveMiniGameTarget, 1150);
+    stopMiniGameLoop();
+    miniGameState=createMiniGameState();
+    miniGamePhase='running';
+    miniGameState.phase='running';
+    $('miniGamePauseButton').textContent='Ⅱ Pause';
+    $('miniGameScreen').hidden=true;
+    resizeMiniGameCanvas();
+    miniGameLastFrameAt=performance.now();
+    updateMiniGameHud();
+    miniGameFrame=requestAnimationFrame(miniGameLoop);
   }
 
-  $('miniGameStartButton').addEventListener('click', startMiniGame);
-  $('miniGameTarget').addEventListener('click', (event) => {
-    event.stopPropagation();
-    if (!miniGameActive) return;
-    miniGameScore += 1;
-    miniGameBestScore = Math.max(miniGameBestScore, miniGameScore);
-    $('miniGameScore').textContent = String(miniGameScore);
-    $('miniGameBest').textContent = String(miniGameBestScore);
-    moveMiniGameTarget();
+  function finishMiniGame() {
+    if(miniGamePhase!=='running') return;
+    miniGamePhase='over';
+    miniGameState.phase='over';
+    stopMiniGameLoop();
+    miniGameBestScore=Math.max(miniGameBestScore,miniGameState.score);
+    updateMiniGameHud();
+    $('miniGamePauseButton').textContent='Ⅱ Pause';
+    showMiniGameScreen('🏁',miniGameState.lives>0?'Expedition geschafft!':'Dein Schiff braucht eine Pause',
+      'Du hast '+miniGameState.score+' Punkte erreicht'+(miniGameState.score>=miniGameBestScore?' – neuer Session-Rekord!':' – Session-Rekord: '+miniGameBestScore+'.')+' Noch eine Runde?',
+      'Nochmal starten');
+  }
+
+  function toggleMiniGamePause() {
+    if(miniGamePhase==='running'){
+      miniGamePhase='paused';
+      miniGameState.phase='paused';
+      stopMiniGameLoop();
+      $('miniGamePauseButton').textContent='▶ Weiter';
+      showMiniGameScreen('Ⅱ','Kurz durchatmen','Dein Schiff wartet im Sternenfeld. Drücke Weiter oder P, um fortzufahren.','Weiter');
+    }else if(miniGamePhase==='paused'){
+      miniGamePhase='running';
+      miniGameState.phase='running';
+      $('miniGamePauseButton').textContent='Ⅱ Pause';
+      $('miniGameScreen').hidden=true;
+      miniGameLastFrameAt=performance.now();
+      miniGameFrame=requestAnimationFrame(miniGameLoop);
+    }
+  }
+
+  function setMiniGameDirection(direction,pressed,button) {
+    miniGameKeys[direction]=pressed;
+    if(button)button.classList.toggle('pressed',pressed);
+  }
+
+  $('miniGameStartButton').addEventListener('click',() => {
+    if(miniGamePhase==='paused')toggleMiniGamePause();
+    else startMiniGame();
+  });
+  $('miniGamePauseButton').addEventListener('click',toggleMiniGamePause);
+  $('miniGamePad').querySelectorAll('button[data-dir]').forEach(button=>{
+    const direction=button.dataset.dir;
+    button.addEventListener('pointerdown',event=>{
+      event.preventDefault();
+      setMiniGameDirection(direction,true,button);
+      if(button.setPointerCapture)button.setPointerCapture(event.pointerId);
+    });
+    const release=()=>setMiniGameDirection(direction,false,button);
+    button.addEventListener('pointerup',release);
+    button.addEventListener('pointercancel',release);
+    button.addEventListener('lostpointercapture',release);
+  });
+
+  const miniGameKeyMap={
+    ArrowUp:'up',KeyW:'up',ArrowDown:'down',KeyS:'down',
+    ArrowLeft:'left',KeyA:'left',ArrowRight:'right',KeyD:'right'
+  };
+  document.addEventListener('keydown',event=>{
+    if($('miniGameOverlay').hidden)return;
+    if(event.code==='Escape'){closeMiniGame();return;}
+    if(event.code==='KeyP'){event.preventDefault();toggleMiniGamePause();return;}
+    const direction=miniGameKeyMap[event.code];
+    if(direction && miniGamePhase==='running'){event.preventDefault();setMiniGameDirection(direction,true);}
+  });
+  document.addEventListener('keyup',event=>{
+    const direction=miniGameKeyMap[event.code];
+    if(direction)setMiniGameDirection(direction,false);
   });
 
   function closeMiniGame() {
-    clearMiniGameTimers();
-    miniGameActive = false;
-    $('miniGameTarget').hidden = true;
-    $('miniGameOverlay').hidden = true;
+    stopMiniGameLoop();
+    miniGamePhase='ready';
+    $('miniGameOverlay').hidden=true;
   }
+  $('miniGameClose').addEventListener('click',closeMiniGame);
+  $('miniGameOverlay').addEventListener('click',event=>{
+    if(event.target===$('miniGameOverlay'))closeMiniGame();
+  });
+  window.addEventListener('resize',()=>{
+    if(!$('miniGameOverlay').hidden)resizeMiniGameCanvas();
+  });
 
-  $('miniGameClose').addEventListener('click', closeMiniGame);
-  $('miniGameOverlay').addEventListener('click', (event) => {
-    if (event.target === $('miniGameOverlay')) closeMiniGame();
-  });
-  document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && !$('miniGameOverlay').hidden) closeMiniGame();
-  });
+
 
 
   async function add() {
@@ -4300,7 +4499,7 @@ app.whenReady().then(() => {
     height: 940,
     minWidth: 960,
     minHeight: 700,
-    title: 'Twitch Claimer 1.9.4 · Nebula Dashboard',
+    title: 'Twitch Claimer 1.9.5 · Nebula Dashboard',
     show: false,
     webPreferences: { nodeIntegration: true, contextIsolation: false }
   });
