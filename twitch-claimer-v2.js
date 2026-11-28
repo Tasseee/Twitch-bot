@@ -2916,7 +2916,7 @@ const HTML = `<!DOCTYPE html>
       <span class="section-tag">SYSTEM</span>
     </div>
     <div class="performance-grid">
-      <div class="performance-tile"><span>CPU gesamt</span><strong id="perfCpu">-- %</strong></div>
+      <div class="performance-tile"><span>CPU der App</span><strong id="perfCpu">-- %</strong></div>
       <div class="performance-tile"><span>Arbeitsspeicher</span><strong id="perfRam">-- MB</strong></div>
       <div class="performance-tile"><span>Prozesse</span><strong id="perfProcesses">--</strong></div>
       <div class="performance-tile"><span>Renderer</span><strong id="perfRenderers">--</strong></div>
