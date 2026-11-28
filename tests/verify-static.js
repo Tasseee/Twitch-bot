@@ -180,5 +180,15 @@ check('Legacy chat API credentials are not loaded into application state', () =>
   assert.match(source, /delete data\.settings\.twitchApiClientId/);
 });
 
+check('Five title clicks unlock a playable 30-second star-catching mini-game', () => {
+  assert.match(source, /id="secretGameTrigger"/);
+  assert.match(source, /secretTitleClicks >= 5/);
+  assert.match(source, /MINI_GAME_DURATION_MS = 30000/);
+  assert.ok(source.includes('miniGameScore += 1;'));
+  assert.ok(source.includes('function finishMiniGame()'));
+  assert.ok(source.includes('function closeMiniGame()'));
+  assert.match(source, /id="miniGameOverlay"/);
+});
+
 console.log('PASS: ' + checks.length + ' static checks');
 for (const name of checks) console.log('  ✓ ' + name);
