@@ -93,6 +93,29 @@ check('Concurrent saves use unique temporary files and avoid stale shutdown writ
   assert.match(source, /if \(saveWriteBusy && !quitSaveWaitActive\)/);
 });
 
+check('Ads do not trigger player error recovery', () => {
+  const script = extractLiteral('STREAM_PAGE_HEALTH_JS');
+  assert.match(script, /const isAd = adMarkers \|\| adText/);
+  assert.match(script, /const playerError = !isAd && hasLiveHeader/);
+});
+
+check('The dashboard displays loading and player failure states', () => {
+  assert.match(source, /pageProblemActive:!!stream\.pageProblemActive/);
+  assert.match(source, /a\.pageProblemActive \? 'PLAYER-FEHLER'/);
+  assert.match(source, /a\.pageHealthPending \? 'LÄDT…'/);
+});
+
+check('A failed health inspection is not allowed to continue LIVE counting', () => {
+  assert.match(source, /health-check-failed/);
+  assert.match(source, /handleStreamPageProblem\(s, 'health-check-failed'/);
+});
+
+check('Restore waits for writes and blocks new saves before replacing the data file', () => {
+  assert.match(source, /while\(saveWriteBusy\) await sleep\(25\)/);
+  assert.match(source, /quitting = true;[\s\S]{0,80}flushDataSaveSync\(\)/);
+  assert.match(source, /function saveData\(\) \{\n  if \(!DATA_FILE \|\| DATA_LOAD_ERROR \|\| quitting\)/);
+});
+
 check('Blank Twitch pages are detected by the embedded health probe', () => {
   const script = extractLiteral('STREAM_PAGE_HEALTH_JS');
   assert.match(script, /document\.readyState === 'complete'/);
@@ -104,9 +127,9 @@ check('Blank Twitch pages are detected by the embedded health probe', () => {
 
 check('Blank or network-error pages pause points and watchtime', () => {
   assert.match(source, /playerError:true/);
-  assert.match(source, /health && health\.playerError/);
+  assert.match(source, /if \(health\.playerError\)/);
   assert.match(source, /pageHealthPending \|\| s\.pageProblemActive/);
-  assert.match(source, /function handleStreamPageProblem\(s, kind, detail\)/);
+  assert.match(source, /function handleStreamPageProblem\(s, kind, detail, immediate = false\)/);
   assert.match(source, /s\.watchLastTickAt = null/);
 });
 
