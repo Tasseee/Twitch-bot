@@ -1,7 +1,7 @@
 // Twitch Claimer 1.7.0 - Nebula Dashboard fuer zwei Accounts
 // Start: npx electron twitch-claimer-v2.js
 
-const { app, BrowserWindow, ipcMain, shell, powerSaveBlocker, clipboard, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, powerSaveBlocker, clipboard, dialog, Notification } = require('electron');
 const fs = require('fs');
 const path = require('path');
 
@@ -52,12 +52,13 @@ let giveawaySendRunning = false;
 const giveawayChatterWindows = new Map();
 let DATA_FILE = null;
 let DATA_LOAD_ERROR = null;
+const desktopNotificationTimes = new Map();
 const loginWins = new Map();
 const loginAssistTimers = new Map();
 let selectedAccountId = DEFAULT_ACCOUNT_ID;
 let powerSaveBlockerId = null;
 
-let data = { accounts: ACCOUNTS.map(a => ({ ...a })), selectedAccountId: DEFAULT_ACCOUNT_ID, streams: [], history: [], watchHistory: [], streakHistory: [], watchState: {}, watchMultipliers: {}, giveaways: [], log: [], settings: { autoReload: false, openStreamsInBothAccounts: true, reloadIntervalMinutes: 20, bonusCheckSeconds: DEFAULT_CHECK_SECONDS, keepAwake: true, giveaway: { ...DEFAULT_GIVEAWAY_SETTINGS, accountUsernames: { 'account-1':'', 'account-2':'' } } } };
+let data = { accounts: ACCOUNTS.map(a => ({ ...a })), selectedAccountId: DEFAULT_ACCOUNT_ID, streams: [], history: [], watchHistory: [], streakHistory: [], watchState: {}, watchMultipliers: {}, giveaways: [], log: [], settings: { autoReload: false, openStreamsInBothAccounts: true, reloadIntervalMinutes: 20, bonusCheckSeconds: DEFAULT_CHECK_SECONDS, keepAwake: true, desktopNotifications: true, giveaway: { ...DEFAULT_GIVEAWAY_SETTINGS, accountUsernames: { 'account-1':'', 'account-2':'' } } } };
 const streams = new Map(); // id -> { id, win, url, paused, timer, busy, liveStatus, statusTimer }
 let autoReloadTimer = null;
 let offlineRetryTimer = null;
@@ -201,7 +202,8 @@ function loadData() {
       openStreamsInBothAccounts: savedSettings.openStreamsInBothAccounts !== false,
       reloadIntervalMinutes: [15, 20, 30, 60].includes(reloadInterval) ? reloadInterval : 20,
       bonusCheckSeconds: [10, 15, 30].includes(bonusInterval) ? bonusInterval : DEFAULT_CHECK_SECONDS,
-      keepAwake: savedSettings.keepAwake !== false
+      keepAwake: savedSettings.keepAwake !== false,
+      desktopNotifications: savedSettings.desktopNotifications !== false
     };
     const savedGiveaway = savedSettings.giveaway && typeof savedSettings.giveaway === 'object' ? savedSettings.giveaway : {};
     const savedUsernames = savedGiveaway.accountUsernames && typeof savedGiveaway.accountUsernames === 'object' ? savedGiveaway.accountUsernames : {};
@@ -321,6 +323,33 @@ function stats() {
 }
 
 // ---------- Protokoll ----------
+function showDesktopNotification(title, body, key) {
+  if (data.settings.desktopNotifications === false) return false;
+  if (!Notification || typeof Notification.isSupported !== 'function' || !Notification.isSupported()) return false;
+  const now = Date.now();
+  const noticeKey = String(key || title || 'notice');
+  if (now - (desktopNotificationTimes.get(noticeKey) || 0) < 15000) return false;
+  desktopNotificationTimes.set(noticeKey, now);
+  try {
+    const notification = new Notification({
+      title:String(title || 'Twitch Claimer'),
+      body:String(body || '').slice(0, 240),
+      silent:false
+    });
+    notification.on('click', () => {
+      if (!mainWin || mainWin.isDestroyed()) return;
+      if (mainWin.isMinimized()) mainWin.restore();
+      mainWin.show();
+      mainWin.focus();
+    });
+    notification.show();
+    return true;
+  } catch (error) {
+    console.warn('Windows-Benachrichtigung konnte nicht angezeigt werden:', error.message);
+    return false;
+  }
+}
+
 function log(msg) {
   data.log.push({ t: Date.now(), msg });
   if (data.log.length > 500) data.log.splice(0, data.log.length - 500);
@@ -599,7 +628,8 @@ function sendState() {
       openStreamsInBothAccounts: data.settings.openStreamsInBothAccounts !== false,
       reloadIntervalMinutes: Number(data.settings.reloadIntervalMinutes) || 20,
       bonusCheckSeconds: Number(data.settings.bonusCheckSeconds) || DEFAULT_CHECK_SECONDS,
-      keepAwake: data.settings.keepAwake !== false
+      keepAwake: data.settings.keepAwake !== false,
+      desktopNotifications: data.settings.desktopNotifications !== false
     },
     giveaway:{
       settings:JSON.parse(JSON.stringify(data.settings.giveaway || DEFAULT_GIVEAWAY_SETTINGS)),
@@ -1434,6 +1464,11 @@ async function notifyGiveawayWinner(round, accountId, announcement) {
   const ign = String(cfg.minecraftIgn || 'GameLuchs');
   const template = String(cfg.messageTemplate || 'Ing :{ign} pay mir');
   const draftText = template.replace(/\{ign\}/gi, ign).replace(/\{account\}/gi, username);
+  showDesktopNotification(
+    '🏆 Giveaway gewonnen!',
+    username + ' · ' + round.channel + ' · ' + accountName(accountId),
+    'winner:' + round.id
+  );
   round.winner = { accountId, twitchUsername:username, announcement:String(announcement || '').slice(0, 300), detectedAt:Date.now() };
   round.status = 'won';
   round.wonAt = Date.now();
@@ -1637,7 +1672,13 @@ async function beginGiveawayParticipation(round) {
 }
 async function notifyGiveawayDetected(stream, round) {
   const cfg = data.settings.giveaway || DEFAULT_GIVEAWAY_SETTINGS;
-  if (cfg.openStreamOnDetection === false || !round || !stream) return;
+  if (!round || !stream) return;
+  showDesktopNotification(
+    '🎁 Giveaway erkannt',
+    round.channel + ' · Teilnahme-Wort: ' + round.keyword + ' · ' + round.chatterCount + ' Chatter',
+    'giveaway:' + round.id
+  );
+  if (cfg.openStreamOnDetection === false) return;
 
   // Show the exact account session whose chat observed the threshold being reached.
   try {
@@ -2879,6 +2920,11 @@ const HTML = `<!DOCTYPE html>
         <div class="settings-line"><label for="bonusInterval">Bonus-Truhe prüfen alle</label><select class="control-select" id="bonusInterval"><option value="10">10 Sekunden</option><option value="15">15 Sekunden (sparsam)</option><option value="30">30 Sekunden (maximal sparsam)</option></select></div>
       </div>
       <div class="settings-block">
+        <strong>Benachrichtigungen</strong>
+        <div class="settings-line"><label><input id="desktopNotifications" type="checkbox" checked> Windows-Benachrichtigungen für Giveaways und Gewinne anzeigen</label></div>
+        <small>Wichtige Ereignisse werden zusätzlich zum Notification Center als Windows-Meldung angezeigt. Die Einstellung ist jederzeit abschaltbar.</small>
+      </div>
+      <div class="settings-block">
         <strong>Windows</strong>
         <div class="settings-line"><label><input id="keepAwake" type="checkbox"> PC wach halten, solange der Claimer läuft</label></div>
         <small>Der Bildschirm darf weiterhin ausgehen. Beim Deaktivieren gelten wieder deine normalen Windows-Energieeinstellungen.</small>
@@ -2926,6 +2972,7 @@ const HTML = `<!DOCTYPE html>
   $('reloadInterval').onchange = () => ipcRenderer.send('setReloadInterval', $('reloadInterval').value);
   $('bonusInterval').onchange = () => ipcRenderer.send('setBonusCheckInterval', $('bonusInterval').value);
   $('keepAwake').onchange = () => ipcRenderer.send('setKeepAwake', $('keepAwake').checked);
+  $('desktopNotifications').onchange = () => ipcRenderer.send('setDesktopNotifications', $('desktopNotifications').checked);
   $('accountSelect').onchange = () => ipcRenderer.send('setActiveAccount', $('accountSelect').value);
   $('startAll').onclick = () => ipcRenderer.send('startAll');
   $('pauseAll').onclick = () => ipcRenderer.send('pauseAll');
@@ -3282,6 +3329,7 @@ const HTML = `<!DOCTYPE html>
     $('reloadInterval').value = String(settings.reloadIntervalMinutes || 20);
     $('bonusInterval').value = String(settings.bonusCheckSeconds || 15);
     $('keepAwake').checked = settings.keepAwake !== false;
+    $('desktopNotifications').checked = settings.desktopNotifications !== false;
     $('modeHint').textContent = settings.openStreamsInBothAccounts !== false
       ? 'Doppelbetrieb ist aktiv: Jeder neue Kanal wird in zwei getrennten Twitch-Sessions geöffnet.'
       : 'Einzelbetrieb ist aktiv: Neue Kanäle werden nur dem oben ausgewählten Account zugeordnet.';
@@ -3446,6 +3494,12 @@ app.whenReady().then(() => {
   ipcMain.on('setReloadInterval', (_e, minutes) => setReloadInterval(minutes));
   ipcMain.on('setBonusCheckInterval', (_e, seconds) => setBonusCheckInterval(seconds));
   ipcMain.on('setKeepAwake', (_e, enabled) => setKeepAwakeEnabled(enabled));
+  ipcMain.on('setDesktopNotifications', (_e, enabled) => {
+    data.settings.desktopNotifications = !!enabled;
+    saveData();
+    log('Windows-Benachrichtigungen ' + (enabled ? 'eingeschaltet.' : 'ausgeschaltet.'));
+    sendState();
+  });
   ipcMain.on('setMultiplier', (_e, id, multiplier) => {
     const s = streams.get(id);
     if (!s) return;
