@@ -750,7 +750,14 @@ function sendPerformanceMetrics() {
       workingSetKb += Number(metric.memory && metric.memory.workingSetSize) || 0;
       if (metric.type === 'Tab' || metric.type === 'Renderer' || String(metric.type || '').toLowerCase().includes('renderer')) rendererCount++;
     }
+    const metricByPid=new Map((metrics||[]).filter(metric=>metric&&Number.isInteger(Number(metric.pid))).map(metric=>[Number(metric.pid),metric]));
+    const streamMetrics=[...streams.values()].filter(stream=>hasStreamWindow(stream)).map(stream=>{
+      let pid=null;try{pid=stream.win.webContents.getOSProcessId();}catch{}
+      const metric=metricByPid.get(Number(pid));
+      return {channel:nameFromUrl(stream.url),account:accountName(stream.accountId),cpuPercent:metric&&metric.cpu?Number(metric.cpu.percentCPUUsage)||0:null,memoryMb:metric&&metric.memory?Math.round((Number(metric.memory.workingSetSize)||0)/1024):null};
+    }).filter(item=>Number.isFinite(item.cpuPercent)).sort((a,b)=>b.cpuPercent-a.cpuPercent).slice(0,5);
     mainWin.webContents.send('performance', {
+      streamMetrics,
       cpuPercent:Math.round(cpuPercent * 10) / 10,
       memoryMb:Math.round(workingSetKb / 1024),
       processCount,
@@ -3641,9 +3648,11 @@ const HTML = `<!DOCTYPE html>
     $('perfRam').textContent = Number.isFinite(p.memoryMb) ? fmt(p.memoryMb) + ' MB' : '-- MB';
     $('perfProcesses').textContent = fmt(Number(p.processCount) || 0);
     $('perfRenderers').textContent = fmt(Number(p.rendererCount) || 0);
+    const hot=(p.streamMetrics||[]).slice(0,3).map(item=>item.channel+' ('+item.account+'): '+Number(item.cpuPercent).toFixed(1)+'%').join(' · ');
     $('perfFoot').textContent = fmt(Number(p.openStreamWindows) || 0) + ' Streamfenster · ' +
       fmt(Number(p.inspectionQueueLength) || 0) + ' Prüfungen warten · ' +
-      fmt(Number(p.giveawayQueuePending) || 0) + ' Giveaway-Sendeaufträge warten';
+      fmt(Number(p.giveawayQueuePending) || 0) + ' Giveaway-Sendeaufträge warten' +
+      (hot ? ' · Fenster-CPU: '+hot : ' · Fenster-CPU wird zugeordnet');
   });
 
   ipcRenderer.on('state', (_e, st) => {
