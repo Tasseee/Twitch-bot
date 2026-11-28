@@ -47,6 +47,8 @@ const GIVEAWAY_ROUND_TTL_MS = 15 * 60 * 1000;
 const GIVEAWAY_SEND_GAP_MS = 2500; // Sendversuche über beide Accounts und Kanäle serialisieren.
 let giveawaySendQueue = Promise.resolve();
 let giveawayLastSendAt = 0;
+let giveawaySendQueuePending = 0;
+let giveawaySendRunning = false;
 const giveawayChatterWindows = new Map();
 let DATA_FILE = null;
 let DATA_LOAD_ERROR = null;
@@ -68,6 +70,7 @@ let inspectionQueueBusy = false;
 let nextId = 1;
 let mainWin;
 let giveawayAlertTimer = null;
+let performanceTimer = null;
 let quitting = false;
 const CHAT_CAPTURE_JS = "(function(){\n  const selector = '[data-a-target=\"chat-line-message\"]';\n  if (!document.body) return [];\n  let state = window.__tcGiveawayChatState;\n  if (!state) {\n    const queue = [];\n    const lastSignature = new WeakMap();\n    const readRow = row => {\n      if (!row) return null;\n      const user = row.querySelector('[data-a-target=\"chat-message-username\"]');\n      const body = row.querySelector('[data-a-target=\"chat-line-message-body\"]');\n      const username = String(user ? (user.innerText || user.textContent) : '').trim().replace(/^@/, '');\n      const message = String(body ? (body.innerText || body.textContent) : '').replace(/\\\\s+/g, ' ').trim();\n      return username && message ? { username, message } : null;\n    };\n    const remember = (row, emit) => {\n      if (!row || !row.matches || !row.matches(selector)) return;\n      const item = readRow(row);\n      if (!item) return;\n      const signature = item.username.toLowerCase() + '\\\\n' + item.message;\n      if (lastSignature.get(row) === signature) return;\n      lastSignature.set(row, signature);\n      if (emit) {\n        queue.push(item);\n        if (queue.length > 500) queue.splice(0, queue.length - 500);\n      }\n    };\n    const collect = (node, emit) => {\n      if (!node || node.nodeType !== 1) return;\n      if (node.matches && node.matches(selector)) remember(node, emit);\n      const parentRow = node.closest && node.closest(selector);\n      if (parentRow) remember(parentRow, emit);\n      if (node.querySelectorAll) node.querySelectorAll(selector).forEach(row => remember(row, emit));\n    };\n    document.querySelectorAll(selector).forEach(row => remember(row, false));\n    const observer = new MutationObserver(records => {\n      for (const record of records) {\n        const target = record.target && (record.target.nodeType === 1 ? record.target : record.target.parentElement);\n        const row = target && target.closest ? target.closest(selector) : null;\n        if (row) remember(row, true);\n        for (const node of record.addedNodes || []) collect(node, true);\n      }\n    });\n    observer.observe(document.body, { childList:true, subtree:true, characterData:true });\n    state = { queue, observer, lastSignature };\n    window.__tcGiveawayChatState = state;\n  }\n  return state.queue.splice(0, 200);\n})()";
 const GIVEAWAY_SEND_JS = "(async function(message, expectedUsername){\n  const readText = el => el ? String(el.isContentEditable ? (el.innerText || el.textContent || '') : (el.value || '')).replace(/\\\\u00a0/g, ' ').trim() : '';\n  const norm = value => String(value || '').replace(/\\\\s+/g, ' ').trim();\n  const visible = el => {\n    if (!el || !el.isConnected) return false;\n    const rect = el.getBoundingClientRect();\n    const style = window.getComputedStyle(el);\n    return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';\n  };\n  const hasEcho = () => [...document.querySelectorAll('[data-a-target=\"chat-line-message\"]')].slice(-100).some(row => {\n    const user = row.querySelector('[data-a-target=\"chat-message-username\"]');\n    const body = row.querySelector('[data-a-target=\"chat-line-message-body\"]');\n    const name = norm(user ? (user.innerText || user.textContent) : '').replace(/^@/, '').toLowerCase();\n    const text = norm(body ? (body.innerText || body.textContent) : '');\n    return name === String(expectedUsername || '').toLowerCase() && text === String(message || '');\n  });\n  const selectors = [\n    '[data-a-target=\"chat-input\"][contenteditable=\"true\"]',\n    '[data-a-target=\"chat-input\"] [contenteditable=\"true\"]',\n    'textarea[data-a-target=\"chat-input\"]',\n    'input[data-a-target=\"chat-input\"]',\n    '[role=\"textbox\"][contenteditable=\"true\"]'\n  ];\n  let input = null;\n  for (const selector of selectors) {\n    input = [...document.querySelectorAll(selector)].find(el =>\n      visible(el) && (el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') &&\n      !el.disabled && el.getAttribute('aria-disabled') !== 'true'\n    );\n    if (input) break;\n  }\n  if (!input) return { ok:false, attempted:false, needsEnter:false, reason:'Twitch-Chat-Eingabefeld nicht gefunden oder nicht aktiv. Bitte Login und Chat prüfen.' };\n  try {\n    input.focus();\n    if (input.isContentEditable) {\n      const selection = window.getSelection();\n      const range = document.createRange();\n      range.selectNodeContents(input);\n      selection.removeAllRanges();\n      selection.addRange(range);\n      document.execCommand('delete', false, null);\n      document.execCommand('insertText', false, message);\n    } else {\n      const proto = input.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;\n      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;\n      if (setter) setter.call(input, message); else input.value = message;\n    }\n    input.dispatchEvent(new InputEvent('input', { bubbles:true, composed:true, inputType:'insertText', data:message }));\n    input.dispatchEvent(new Event('change', { bubbles:true }));\n    await new Promise(resolve => setTimeout(resolve, 350));\n    if (readText(input) !== message) {\n      return { ok:false, attempted:false, needsEnter:false, reason:'Twitch hat den Text nicht korrekt im Chat-Eingabefeld übernommen.' };\n    }\n\n    const form = input.closest('form');\n    const send = document.querySelector('[data-a-target=\"chat-send-button\"]') ||\n      (form && form.querySelector('button[type=\"submit\"],button:not([type])'));\n    if (!send || send.disabled || send.getAttribute('aria-disabled') === 'true') {\n      return { ok:false, attempted:false, needsEnter:true, reason:'Senden-Button fehlt oder ist deaktiviert; Enter-Fallback wird versucht.' };\n    }\n\n    send.click();\n    // Nicht sofort \"gesendet\" melden, nur weil der Editor geleert wurde.\n    // Auf ein echtes Chat-Echo warten; bei leerem Feld bleibt der Status unbestätigt.\n    for (let attempt = 0; attempt < 8; attempt++) {\n      await new Promise(resolve => setTimeout(resolve, 350));\n      if (hasEcho()) return { ok:true, confirmed:true, attempted:true, method:'button-echo' };\n      if (readText(input) === '') return { ok:true, confirmed:false, attempted:true, method:'button' };\n    }\n    if (readText(input) === message) {\n      return { ok:false, confirmed:false, attempted:true, needsEnter:true, reason:'Button-Klick hat den Text nicht abgeschickt; Enter-Fallback wird versucht.' };\n    }\n    return { ok:true, confirmed:false, attempted:true, method:'button-pending' };\n  } catch (error) {\n    return { ok:false, attempted:false, needsEnter:true, reason:String(error && error.message || error) };\n  }\n})(__MESSAGE__, __USERNAME__)";
@@ -259,23 +262,44 @@ function stats() {
   const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const daysSinceMonday = (now.getDay() + 6) % 7;
   const startWeek = new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysSinceMonday).getTime();
+  const startMonth = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+  const dateKey = date => date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0');
+  const daily = [];
+  const dailyIndex = new Map();
+  for (let offset = 6; offset >= 0; offset--) {
+    const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() - offset);
+    const item = {
+      key:dateKey(day),
+      label:day.toLocaleDateString('de-DE', { weekday:'short' }),
+      date:day.toLocaleDateString('de-DE', { day:'2-digit', month:'2-digit' }),
+      points:0
+    };
+    daily.push(item);
+    dailyIndex.set(item.key, item);
+  }
   const r = {
-    total: 0, today: 0, week: 0,
+    total: 0, today: 0, week: 0, month: 0,
     totalClaims: 0, todayClaims: 0, weekClaims: 0,
-    bonusTotal: 0, watchTotal: 0, streakTotal: 0
+    bonusTotal: 0, watchTotal: 0, streakTotal: 0,
+    last7Days:daily
   };
   const add = (entries, kind) => {
     for (const h of entries || []) {
-      if (h.verified !== true) continue;
+      if (!h || h.verified !== true) continue;
       const p = Number.isFinite(h.p) ? h.p : 0;
+      const timestamp = Number(h.t);
+      if (!Number.isFinite(timestamp) || p <= 0) continue;
       r.total += p;
-      if (h.t >= startWeek) r.week += p;
-      if (h.t >= startToday) r.today += p;
+      if (timestamp >= startWeek) r.week += p;
+      if (timestamp >= startToday) r.today += p;
+      if (timestamp >= startMonth) r.month += p;
+      const day = dailyIndex.get(dateKey(new Date(timestamp)));
+      if (day) day.points += p;
       if (kind === 'bonus') {
         r.bonusTotal += p;
         r.totalClaims++;
-        if (h.t >= startWeek) r.weekClaims++;
-        if (h.t >= startToday) r.todayClaims++;
+        if (timestamp >= startWeek) r.weekClaims++;
+        if (timestamp >= startToday) r.todayClaims++;
       } else if (kind === 'watch') r.watchTotal += p;
       else if (kind === 'streak') r.streakTotal += p;
     }
@@ -443,6 +467,37 @@ function startWatchTimeTimer(s) {
   s.watchTimer = setInterval(() => recordWatchTime(s), WATCH_TIME_TICK_MS);
 }
 
+function sendPerformanceMetrics() {
+  if (!mainWin || mainWin.isDestroyed() || !mainWin.webContents || mainWin.webContents.isDestroyed()) return;
+  try {
+    const metrics = typeof app.getAppMetrics === 'function' ? app.getAppMetrics() : [];
+    let cpuPercent = 0;
+    let workingSetKb = 0;
+    let processCount = 0;
+    let rendererCount = 0;
+    for (const metric of metrics || []) {
+      if (!metric) continue;
+      processCount++;
+      cpuPercent += Number(metric.cpu && metric.cpu.percentCPUUsage) || 0;
+      workingSetKb += Number(metric.memory && metric.memory.workingSetSize) || 0;
+      if (metric.type === 'Tab' || metric.type === 'Renderer' || String(metric.type || '').toLowerCase().includes('renderer')) rendererCount++;
+    }
+    mainWin.webContents.send('performance', {
+      cpuPercent:Math.round(cpuPercent * 10) / 10,
+      memoryMb:Math.round(workingSetKb / 1024),
+      processCount,
+      rendererCount,
+      activeStreams:[...streams.values()].filter(s => !s.paused).length,
+      openStreamWindows:[...streams.values()].filter(s => hasStreamWindow(s)).length,
+      inspectionQueueLength:inspectionQueue.length,
+      giveawayQueuePending:giveawaySendQueuePending,
+      giveawaySendRunning
+    });
+  } catch (error) {
+    console.warn('Performance-Messung fehlgeschlagen:', error.message);
+  }
+}
+
 function sendState() {
   if (!mainWin || mainWin.isDestroyed()) return;
   const perChannel = {};
@@ -540,6 +595,18 @@ function sendState() {
       settings:JSON.parse(JSON.stringify(data.settings.giveaway || DEFAULT_GIVEAWAY_SETTINGS)),
       rounds:(data.giveaways || []).slice(0, 10)
     },
+    automation:{
+      activeStreams:[...streams.values()].filter(s => !s.paused).length,
+      openWindows:[...streams.values()].filter(s => hasStreamWindow(s)).length,
+      inspectionQueueLength:inspectionQueue.length,
+      inspectionQueueBusy:!!inspectionQueueBusy,
+      giveawayEnabled:!!(data.settings.giveaway && data.settings.giveaway.enabled),
+      giveawaySendQueuePending:Number(giveawaySendQueuePending) || 0,
+      giveawaySendRunning:!!giveawaySendRunning
+    },
+    notifications:(data.log || []).filter(entry =>
+      /(giveaway|gewinn|offline bestaetigt|offline bestätigt|\\bLIVE\\b|punkte|truhe|fehlgeschlagen|\\bfehler\\b|login)/i.test(String(entry && entry.msg || ''))
+    ).slice(-12).reverse(),
     accounts: ACCOUNTS.map(a => ({ ...a })),
     selectedAccountId,
     log: data.log.slice(-150).reverse(),
@@ -1497,13 +1564,22 @@ async function submitGiveawayEntry(round, account) {
   sendState();
 }
 function enqueueGiveawaySubmission(round, account) {
+  giveawaySendQueuePending++;
   const task = giveawaySendQueue.then(async () => {
-    const wait = GIVEAWAY_SEND_GAP_MS - (Date.now() - giveawayLastSendAt);
-    if (wait > 0) await sleep(wait);
-    await submitGiveawayEntry(round, account);
-    giveawayLastSendAt = Date.now();
+    giveawaySendQueuePending = Math.max(0, giveawaySendQueuePending - 1);
+    giveawaySendRunning = true;
+    try {
+      const wait = GIVEAWAY_SEND_GAP_MS - (Date.now() - giveawayLastSendAt);
+      if (wait > 0) await sleep(wait);
+      await submitGiveawayEntry(round, account);
+      giveawayLastSendAt = Date.now();
+    } finally {
+      giveawaySendRunning = false;
+    }
   });
   giveawaySendQueue = task.catch(error => {
+    giveawaySendRunning = false;
+    giveawaySendQueuePending = Math.max(0, giveawaySendQueuePending - 1);
     log('Giveaway-Sendequeue: ' + String(error && error.message || error));
   });
   return task;
@@ -2563,6 +2639,28 @@ const HTML = `<!DOCTYPE html>
     .giveaway-alert-backdrop::before,.giveaway-alert-backdrop::after,.alert-card::before,.alert-orb,.alert-confetti,.alert-live-dot,.alert-mini-pulse,.alert-icon-wrap,.alert-icon-gold span,.alert-main-title span,.alert-keyword,.alert-scanline { animation:none !important; }
   }
 
+  .automation-panel,.performance-panel,.stats-pro-panel,.notification-panel { padding:17px 18px; margin-bottom:15px; }
+  .automation-grid,.performance-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:9px; }
+  .automation-tile,.performance-tile { min-width:0; padding:13px 14px; border:1px solid rgba(153,167,208,.12); border-radius:12px; background:rgba(12,17,31,.72); }
+  .automation-tile span,.performance-tile span { display:block; color:#8792af; font-size:10px; font-weight:700; }
+  .automation-tile strong,.performance-tile strong { display:block; margin-top:7px; color:#e7eaff; font-size:22px; font-weight:900; font-variant-numeric:tabular-nums; }
+  .automation-foot { margin:11px 1px 0; color:#8995b2; font-size:10px; line-height:1.55; }
+  .daily-chart { min-height:128px; display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); align-items:end; gap:10px; padding:9px 4px 0; }
+  .daily-col { min-width:0; display:grid; grid-template-rows:auto 84px auto; gap:6px; justify-items:center; }
+  .daily-value { color:#b8c2de; font-size:10px; font-weight:800; font-variant-numeric:tabular-nums; }
+  .daily-track { width:100%; max-width:54px; height:84px; display:flex; align-items:flex-end; overflow:hidden; border-radius:9px; background:rgba(148,163,184,.10); }
+  .daily-bar { width:100%; min-height:2px; border-radius:8px 8px 3px 3px; background:linear-gradient(180deg,#67e8f9,#8b5cf6); box-shadow:0 0 16px rgba(139,92,246,.18); transition:height .45s ease; }
+  .daily-label { color:#8995b2; font-size:10px; text-align:center; }
+  .notification-feed { display:grid; gap:7px; }
+  .notification-row { display:flex; align-items:flex-start; gap:10px; padding:9px 11px; border:1px solid rgba(153,167,208,.10); border-radius:10px; background:rgba(12,17,31,.68); }
+  .notification-dot { flex:0 0 auto; width:7px; height:7px; margin-top:4px; border-radius:50%; background:#67e8f9; }
+  .notification-row.warning .notification-dot { background:#fbbf24; }
+  .notification-row.error .notification-dot { background:#fb7185; }
+  .notification-row.success .notification-dot { background:#4ade80; }
+  .notification-copy { min-width:0; flex:1; color:#d5dcf1; font-size:11px; line-height:1.45; overflow-wrap:anywhere; }
+  .notification-time { flex:0 0 auto; color:#7884a2; font-size:9px; white-space:nowrap; }
+  @media(max-width:900px) { .automation-grid,.performance-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+  @media(max-width:540px) { .daily-chart { gap:4px; } .daily-value { font-size:8px; } .daily-label { font-size:9px; } }
 </style></head>
 <body>
 <div class="app-shell">
@@ -2628,6 +2726,50 @@ const HTML = `<!DOCTYPE html>
       <span id="giveawaySaveStatus" aria-live="polite" style="align-self:center;margin-right:auto;color:#93a0bd;font-size:10px">Änderungen werden automatisch gespeichert</span>
       <button class="btn btn-primary" id="giveawaySave">Jetzt speichern</button>
     </div>
+  </section>
+
+  <section class="panel automation-panel">
+    <div class="section-heading">
+      <div><h2 class="section-title">⚙ Smart Automation Center</h2><p class="section-subtitle">Gemeinsam koordinierte Hintergrundaufgaben und Sende-Warteschlange</p></div>
+      <span class="section-tag" id="automationModeTag">AUTOMATION</span>
+    </div>
+    <div class="automation-grid">
+      <div class="automation-tile"><span>Aktive Streams</span><strong id="automationActiveStreams">0</strong></div>
+      <div class="automation-tile"><span>Offene Twitch-Fenster</span><strong id="automationOpenWindows">0</strong></div>
+      <div class="automation-tile"><span>Wartende Prüfungen</span><strong id="automationQueuedChecks">0</strong></div>
+      <div class="automation-tile"><span>Giveaway-Sendequeue</span><strong id="automationQueuedSends">0</strong></div>
+    </div>
+    <p class="automation-foot" id="automationFoot">Wartet auf Statusdaten …</p>
+  </section>
+
+  <section class="panel performance-panel">
+    <div class="section-heading">
+      <div><h2 class="section-title">⚡ Smart Performance Manager</h2><p class="section-subtitle">Lokale Electron-Prozessmessung · Aktualisierung alle 10 Sekunden</p></div>
+      <span class="section-tag">SYSTEM</span>
+    </div>
+    <div class="performance-grid">
+      <div class="performance-tile"><span>CPU gesamt</span><strong id="perfCpu">-- %</strong></div>
+      <div class="performance-tile"><span>Arbeitsspeicher</span><strong id="perfRam">-- MB</strong></div>
+      <div class="performance-tile"><span>Prozesse</span><strong id="perfProcesses">--</strong></div>
+      <div class="performance-tile"><span>Renderer</span><strong id="perfRenderers">--</strong></div>
+    </div>
+    <p class="automation-foot" id="perfFoot">Messwerte beziehen sich auf die Electron-Prozesse des Programms.</p>
+  </section>
+
+  <section class="panel stats-pro-panel">
+    <div class="section-heading">
+      <div><h2 class="section-title">📊 Statistics PRO</h2><p class="section-subtitle">Nur bestätigte Punkte · Verlauf der letzten 7 Tage</p></div>
+      <span class="section-tag" id="statsProMonth">MONAT: 0</span>
+    </div>
+    <div class="daily-chart" id="dailyStatsChart"><div class="empty-rank">Noch keine bestätigten Punkte im Zeitraum.</div></div>
+  </section>
+
+  <section class="panel notification-panel">
+    <div class="section-heading">
+      <div><h2 class="section-title">🔔 Notification Center</h2><p class="section-subtitle">Wichtige Ereignisse, Fehler, Giveaway- und Punkte-Meldungen</p></div>
+      <span class="section-tag" id="notificationCount">0 NEU</span>
+    </div>
+    <div class="notification-feed" id="notificationFeed"><div class="empty-rank">Noch keine wichtigen Benachrichtigungen.</div></div>
   </section>
 
   <section class="panel streams-panel">
@@ -2935,6 +3077,79 @@ const HTML = `<!DOCTYPE html>
     }
   }
 
+  function renderAutomationState(state) {
+    const a = state || {};
+    $('automationActiveStreams').textContent = fmt(Number(a.activeStreams) || 0);
+    $('automationOpenWindows').textContent = fmt(Number(a.openWindows) || 0);
+    $('automationQueuedChecks').textContent = fmt(Number(a.inspectionQueueLength) || 0);
+    $('automationQueuedSends').textContent = fmt(Number(a.giveawaySendQueuePending) || 0);
+    const sending = a.giveawaySendRunning ? 'Ein Giveaway-Sendevorgang läuft gerade.' : 'Keine Giveaway-Nachricht wird gerade gesendet.';
+    $('automationFoot').textContent = (a.giveawayEnabled ? 'Giveaway-Überwachung aktiv' : 'Giveaway-Überwachung ausgeschaltet') +
+      ' · ' + (a.inspectionQueueBusy ? 'Prüfwarteschlange arbeitet' : 'Prüfwarteschlange bereit') +
+      ' · ' + sending;
+  }
+
+  function renderStatisticsPro(stats) {
+    const s = stats || {};
+    $('statsProMonth').textContent = 'MONAT: ' + fmt(Number(s.month) || 0);
+    const host = $('dailyStatsChart');
+    host.innerHTML = '';
+    const days = Array.isArray(s.last7Days) ? s.last7Days : [];
+    if (!days.length || !days.some(day => Number(day.points) > 0)) {
+      host.innerHTML = '<div class="empty-rank" style="grid-column:1/-1">Noch keine bestätigten Punkte im Zeitraum.</div>';
+      return;
+    }
+    const max = Math.max(1, ...days.map(day => Number(day.points) || 0));
+    for (const day of days) {
+      const col = document.createElement('div');
+      col.className = 'daily-col';
+      const value = document.createElement('div');
+      value.className = 'daily-value';
+      value.textContent = fmt(Number(day.points) || 0);
+      const track = document.createElement('div');
+      track.className = 'daily-track';
+      const bar = document.createElement('div');
+      bar.className = 'daily-bar';
+      bar.style.height = Math.max(2, ((Number(day.points) || 0) / max) * 100) + '%';
+      bar.title = String(day.date || '') + ': ' + fmt(Number(day.points) || 0) + ' bestätigte Punkte';
+      track.appendChild(bar);
+      const label = document.createElement('div');
+      label.className = 'daily-label';
+      label.textContent = day.label || '';
+      col.append(value, track, label);
+      host.appendChild(col);
+    }
+  }
+
+  function renderNotifications(items) {
+    const host = $('notificationFeed');
+    host.innerHTML = '';
+    const notifications = Array.isArray(items) ? items : [];
+    $('notificationCount').textContent = String(notifications.length) + ' EREIGNISSE';
+    if (!notifications.length) {
+      host.innerHTML = '<div class="empty-rank">Noch keine wichtigen Benachrichtigungen.</div>';
+      return;
+    }
+    for (const item of notifications.slice(0, 12)) {
+      const row = document.createElement('div');
+      const message = String(item.msg || '');
+      row.className = 'notification-row ' +
+        (/(fehler|fehlgeschlagen|error)/i.test(message) ? 'error' :
+         /(warnung|ungewöhnlich|uebersprungen|übersprungen)/i.test(message) ? 'warning' :
+         /(bestätigt|bestaetigt|gewinn|abgesendet|LIVE)/i.test(message) ? 'success' : '');
+      const dot = document.createElement('span');
+      dot.className = 'notification-dot';
+      const copy = document.createElement('span');
+      copy.className = 'notification-copy';
+      copy.textContent = message;
+      const time = document.createElement('time');
+      time.className = 'notification-time';
+      time.textContent = item.t ? new Date(item.t).toLocaleTimeString('de-DE') : '';
+      row.append(dot, copy, time);
+      host.appendChild(row);
+    }
+  }
+
   function btn(text, cls, fn) {
     const b = document.createElement('button');
     b.className = 'btn ' + cls; b.textContent = text; b.onclick = fn;
@@ -3018,6 +3233,17 @@ const HTML = `<!DOCTYPE html>
     }
   }
 
+  ipcRenderer.on('performance', (_e, p) => {
+    if (!p) return;
+    $('perfCpu').textContent = Number.isFinite(p.cpuPercent) ? p.cpuPercent.toFixed(1) + ' %' : '-- %';
+    $('perfRam').textContent = Number.isFinite(p.memoryMb) ? fmt(p.memoryMb) + ' MB' : '-- MB';
+    $('perfProcesses').textContent = fmt(Number(p.processCount) || 0);
+    $('perfRenderers').textContent = fmt(Number(p.rendererCount) || 0);
+    $('perfFoot').textContent = fmt(Number(p.openStreamWindows) || 0) + ' Streamfenster · ' +
+      fmt(Number(p.inspectionQueueLength) || 0) + ' Prüfungen warten · ' +
+      fmt(Number(p.giveawayQueuePending) || 0) + ' Giveaway-Sendeaufträge warten';
+  });
+
   ipcRenderer.on('state', (_e, st) => {
     $('sTotal').textContent = fmt(st.stats.total);
     $('sTotalC').textContent = 'Truhen bestätigt: ' + fmt(st.stats.totalClaims) + ' · Balance-Zuwachs beim Zuschauen: ' + fmt(st.stats.watchTotal);
@@ -3037,6 +3263,9 @@ const HTML = `<!DOCTYPE html>
     if (st.selectedAccountId && $('accountSelect').value !== st.selectedAccountId) $('accountSelect').value = st.selectedAccountId;
     $('dataFile').textContent = 'Daten gespeichert in: ' + st.dataFile;
     renderGiveawayState(st.giveaway, st.accounts);
+    renderAutomationState(st.automation);
+    renderStatisticsPro(st.stats);
+    renderNotifications(st.notifications);
 
     const pointGains = [];
     for (const stream of (st.streams || [])) {
@@ -3266,7 +3495,11 @@ app.whenReady().then(() => {
     if (mainWin && !mainWin.isDestroyed()) mainWin.show();
   });
   mainWin.on('closed', () => { mainWin = null; app.quit(); });
-  mainWin.webContents.on('did-finish-load', sendState);
+  mainWin.webContents.on('did-finish-load', () => {
+    sendState();
+    sendPerformanceMetrics();
+  });
+  performanceTimer = setInterval(sendPerformanceMetrics, 10000);
   mainWin.webContents.on('render-process-gone', (_event, details) => {
     console.error('Oberfläche beendet:', details.reason || 'unbekannt');
   });
@@ -3300,6 +3533,7 @@ app.whenReady().then(() => {
 app.on('before-quit', () => {
   quitting = true;
   if (giveawayAlertTimer) { clearTimeout(giveawayAlertTimer); giveawayAlertTimer = null; }
+  if (performanceTimer) { clearInterval(performanceTimer); performanceTimer = null; }
   // Standby-Schutz sofort freigeben: Windows verwendet danach wieder die
   // normalen Energieeinstellungen des Nutzers.
   stopKeepAwake();
