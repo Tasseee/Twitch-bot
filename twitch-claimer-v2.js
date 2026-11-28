@@ -36,6 +36,7 @@ const DEFAULT_GIVEAWAY_SETTINGS = {
   keywords:'15m, 100m, !join',
   minChatters:5,
   chatWindowSeconds:45,
+  openStreamOnDetection:true,
   accountUsernames:{ 'account-1':'', 'account-2':'' },
   minecraftIgn:'GameLuchs',
   messageTemplate:'Ing :{ign} pay mir'
@@ -138,6 +139,7 @@ function loadData() {
       keywords:String(savedGiveaway.keywords || DEFAULT_GIVEAWAY_SETTINGS.keywords).slice(0, 500),
       minChatters:Math.max(3, Math.min(50, Math.round(Number(savedGiveaway.minChatters) || 5))),
       chatWindowSeconds:45,
+      openStreamOnDetection:savedGiveaway.openStreamOnDetection !== false,
       accountUsernames:{
         'account-1':cleanSavedName(savedUsernames['account-1']),
         'account-2':cleanSavedName(savedUsernames['account-2'])
@@ -1083,6 +1085,36 @@ async function beginGiveawayParticipation(round) {
   saveData();
   sendState();
 }
+async function notifyGiveawayDetected(stream, round) {
+  const cfg = data.settings.giveaway || DEFAULT_GIVEAWAY_SETTINGS;
+  if (cfg.openStreamOnDetection === false || !round || !stream) return;
+
+  // Show the exact account session whose chat observed the threshold being reached.
+  try {
+    if (hasStreamWindow(stream)) {
+      if (stream.win.isMinimized()) stream.win.restore();
+      else stream.win.show();
+      stream.win.focus();
+    } else {
+      stream.showAfterOpen = true;
+      await enqueueStreamOpen(stream, { show:true, startMonitoring:true });
+    }
+  } catch (error) {
+    log('Giveaway-Stream konnte nicht nach vorne geholt werden: ' + error.message);
+  }
+
+  if (mainWin && !mainWin.isDestroyed()) {
+    if (mainWin.isMinimized()) mainWin.restore();
+    mainWin.show();
+    mainWin.focus();
+    mainWin.webContents.send('giveaway-detected', {
+      channel:round.channel,
+      keyword:round.keyword,
+      chatterCount:round.chatterCount,
+      accountName:accountName(stream.accountId)
+    });
+  }
+}
 async function handleGiveawayChatMessage(stream, chatMessage) {
   if (!data.settings.giveaway || !data.settings.giveaway.enabled) return;
   const channel = nameFromUrl(stream.url).toLowerCase();
@@ -1144,6 +1176,7 @@ async function handleGiveawayChatMessage(stream, chatMessage) {
       saveData();
       log('Mögliches Giveaway erkannt: ' + channel + ' – "' + keyword + '" von ' + chatters.size + ' verschiedenen Chattern.');
       sendState();
+      void notifyGiveawayDetected(stream, round);
       void beginGiveawayParticipation(round);
     }
   }
@@ -1190,6 +1223,7 @@ function setGiveawaySettings(input) {
     keywords:keywords.join(', '),
     minChatters,
     chatWindowSeconds:45,
+    openStreamOnDetection:value.openStreamOnDetection !== false,
     accountUsernames:{
       'account-1':cleanName(names['account-1']),
       'account-2':cleanName(names['account-2'])
@@ -2030,6 +2064,9 @@ const HTML = `<!DOCTYPE html>
         <input id="giveawayMessageTemplate" maxlength="180" value="Ing :{ign} pay mir">
       </label>
     </div>
+    <div class="settings-line" style="margin-top:12px">
+      <label><input id="giveawayOpenOnDetection" type="checkbox" checked> Streamfenster bei erkannter Teilnahme nach vorne holen und Hinweis anzeigen</label>
+    </div>
     <p class="giveaway-help">Ein Wort gilt als erkannt, wenn mindestens die eingestellte Zahl verschiedener Chat-Namen es innerhalb von 45 Sekunden exakt schreiben. Danach wird das Wort höchstens einmal je eingestelltem Account abgesendet. Der Twitch-Name muss zur jeweiligen eingeloggten Session passen.</p>
     <div class="giveaway-account-grid" id="giveawayAccountStatus">
       <div class="giveaway-account"><strong>Account 1</strong><span>Wartet auf Giveaway</span></div>
@@ -2067,6 +2104,17 @@ const HTML = `<!DOCTYPE html>
     <div class="hint" id="dataFile"></div>
   </section>
 
+
+
+  <div id="giveawayDetectedOverlay" class="modal-backdrop" hidden>
+    <div class="modal win-modal" role="dialog" aria-modal="true" aria-labelledby="giveawayDetectedTitle">
+      <h2 class="win-title" id="giveawayDetectedTitle">🎁 GIVEAWAY ERKANNT!</h2>
+      <div class="win-details" id="giveawayDetectedDetails"></div>
+      <div class="win-actions">
+        <button class="btn btn-primary" id="closeGiveawayDetected">Alles klar</button>
+      </div>
+    </div>
+  </div>
 
   <div id="winOverlay" class="modal-backdrop" hidden>
     <div class="modal win-modal" role="dialog" aria-modal="true" aria-labelledby="winTitle">
@@ -2160,6 +2208,7 @@ const HTML = `<!DOCTYPE html>
       enabled:$('giveawayEnabled').checked,
       keywords:$('giveawayKeywords').value,
       minChatters:$('giveawayMinChatters').value,
+      openStreamOnDetection:$('giveawayOpenOnDetection').checked,
       accountUsernames:{ 'account-1':$('giveawayAccount1').value, 'account-2':$('giveawayAccount2').value },
       minecraftIgn:$('giveawayIgn').value,
       messageTemplate:$('giveawayMessageTemplate').value
@@ -2186,6 +2235,7 @@ const HTML = `<!DOCTYPE html>
     $(id).addEventListener('change', scheduleGiveawaySave);
   }
   $('giveawayEnabled').addEventListener('change', scheduleGiveawaySave);
+  $('giveawayOpenOnDetection').addEventListener('change', scheduleGiveawaySave);
   $('giveawaySave').onclick = saveGiveawayFormNow;
   ipcRenderer.on('giveaway-settings-saved', (_e, result) => {
     if (!result || result.version !== giveawayEditVersion) return;
@@ -2199,6 +2249,32 @@ const HTML = `<!DOCTYPE html>
       $('giveawaySaveStatus').style.color = '#fb7185';
     }
   });
+  const detectedQueue = [];
+  function showNextGiveawayDetected() {
+    if (!detectedQueue.length) return;
+    const notice = detectedQueue.shift();
+    $('giveawayDetectedTitle').textContent = '🎁 GIVEAWAY ERKANNT! ' + notice.keyword;
+    $('giveawayDetectedDetails').textContent =
+      'Kanal: ' + notice.channel + ' · ' + notice.chatterCount +
+      ' verschiedene Chatter · erkannt über ' + notice.accountName +
+      '. Das Streamfenster wurde nach vorne geholt.';
+    $('giveawayDetectedOverlay').hidden = false;
+  }
+  ipcRenderer.on('giveaway-detected', (_e, notice) => {
+    detectedQueue.push(notice || {});
+    if ($('giveawayDetectedOverlay').hidden) showNextGiveawayDetected();
+  });
+  $('closeGiveawayDetected').onclick = () => {
+    $('giveawayDetectedOverlay').hidden = true;
+    if (detectedQueue.length) showNextGiveawayDetected();
+  };
+  $('giveawayDetectedOverlay').onclick = (e) => {
+    if (e.target === $('giveawayDetectedOverlay')) {
+      $('giveawayDetectedOverlay').hidden = true;
+      if (detectedQueue.length) showNextGiveawayDetected();
+    }
+  };
+
   const winQueue = [];
   function showNextWin() {
     if (!winQueue.length) return;
@@ -2233,6 +2309,7 @@ const HTML = `<!DOCTYPE html>
     const names = cfg.accountUsernames || {};
     if (!giveawayDirty) {
       $('giveawayEnabled').checked = !!cfg.enabled;
+      $('giveawayOpenOnDetection').checked = cfg.openStreamOnDetection !== false;
       setValue('giveawayKeywords', cfg.keywords || '15m, 100m, !join');
       setValue('giveawayMinChatters', cfg.minChatters || 5);
       setValue('giveawayAccount1', names['account-1'] || '');
