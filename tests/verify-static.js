@@ -202,11 +202,12 @@ check('Neon Breaker includes paddle physics, ball collision and power-ups', () =
   assert.match(source, /function applyMiniGameDrop\(drop\)/);
   for (const power of ['wide','multi','slow','life']) assert.ok(source.includes("'"+power+"'"));
   assert.match(source, /ball\.vx=Math\.sin\(angle\)\*speedNow/);
-  assert.match(source, /miniGameState\.lives-=1/);
+  assert.match(source, /state\.lives-=1/);
 });
 
 check('Neon Breaker supports mouse, touch, keyboard, pause and clean close', () => {
   assert.match(source, /pointermove/);
+  assert.match(source, /\$\('miniGameOverlay'\)\.hidden/);
   assert.match(source, /pointerdown/);
   assert.match(source, /ArrowLeft:'left',KeyA:'left'/);
   assert.match(source, /event\.code==='Space'/);
