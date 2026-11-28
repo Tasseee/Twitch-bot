@@ -22,6 +22,7 @@ const WATCH_TIME_BLOCK_MS = 5 * 60 * 1000; // normale Kanalpunkte alle 5 Minuten
 const WATCH_STREAK_MIN_SESSION_MS = 10 * 60 * 1000; // Mindest-Watchzeit je beobachtetem Stream
 const WATCH_STREAK_MIN_GAP_MS = 30 * 60 * 1000; // Mindestabstand zwischen beobachteten Streams
 const MAX_AUTO_BALANCE_DELTA = 600; // Größere Sprünge werden als neuer Ausgangsstand übernommen, nicht als Gewinn verbucht.
+const CHANNEL_POINTS_BASELINE_WARMUP_MS = 30 * 1000; // Twitch-Balance erst nach 30 Sekunden Lade-/Hydrationszeit als Ausgangsstand akzeptieren.
 // ===========================
 
 // Jeder Account bekommt eine eigene persistente Electron-Session (eigene Twitch-Cookies).
@@ -153,12 +154,9 @@ function loadData() {
       const measuredDelta = Number.isFinite(before) && Number.isFinite(after)
         ? after - before : Number(entry.p);
       if (!Number.isFinite(measuredDelta) || measuredDelta <= 0) continue;
-      const minutes = Number(entry.minutes) || 5;
-      const source = String(entry.source || '');
-      const maxPlausibleDelta = source.includes('additional-observed-balance-change')
-        ? MAX_AUTO_BALANCE_DELTA
-        : 450 + Math.max(1, Math.ceil(minutes / 5)) * 80;
-      if (measuredDelta > maxPlausibleDelta) {
+      // Die alte, mit Watchtime steigende Grenze ließ selbst 1.300 Punkte
+      // nach längerer Laufzeit durch. Große Einzel-Sprünge bleiben immer verdächtig.
+      if (measuredDelta > MAX_AUTO_BALANCE_DELTA) {
         entry.verified = false;
         entry.invalidatedReason = 'Unplausibler Kontostand-Sprung aus einer älteren Version; aus Punkten ausgeschlossen';
         invalidatedPointRecords++;
@@ -980,7 +978,13 @@ async function ensureChannelPointsBaseline(s) {
 
   s.pointsBaselineBusy = true;
   try {
-    const initial = await readStableChannelPointsValue(s, { samples:6, consecutive:3, delayMs:1000 });
+    // Twitch zeigt beim Seitenstart gelegentlich zunächst 0/Platzhalter an.
+    // Vor der ersten Baseline die Hydration abwarten, dann mehrere Messungen vergleichen.
+    const pageLoadedAt = Number(s.pointsPageLoadedAt) || Date.now();
+    const warmupRemaining = CHANNEL_POINTS_BASELINE_WARMUP_MS - (Date.now() - pageLoadedAt);
+    if (warmupRemaining > 0) await sleep(warmupRemaining);
+    if (!hasStreamWindow(s)) return null;
+    const initial = await readStableChannelPointsValue(s, { samples:8, consecutive:4, delayMs:1500 });
     if (!Number.isInteger(initial)) return null;
     s.lastObservedChannelPoints = initial;
     s.lastObservedChannelPointsAt = Date.now();
@@ -1011,11 +1015,11 @@ function syncObservedChannelBalance(s, current, source, minutes = 5) {
 
   const delta = current - previous;
   if (delta > 0) {
-    const blocks = Math.max(1, Math.ceil((Number(minutes) || 5) / 5));
-    const maxPlausibleDelta = 450 + blocks * 80;
+    // Nie mit der vergangenen Watchtime hochskalieren: Ein Lade-Sprung von 0
+    // auf den bereits vorhandenen Kontostand darf auch nach Stunden nicht zählen.
     s.lastObservedChannelPoints = current;
     s.lastObservedChannelPointsAt = Date.now();
-    if (delta > maxPlausibleDelta) {
+    if (delta > MAX_AUTO_BALANCE_DELTA) {
       log(channel + ': ungewöhnlicher Kontostand-Sprung von +' + delta.toLocaleString('de-DE') +
         ' erkannt. Als neuer Ausgangsstand übernommen, aber NICHT als neue Punkte gezählt.');
       sendState();
@@ -1713,6 +1717,7 @@ async function openStreamWindow(s, { show = false, startMonitoring = true } = {}
     if (streams.has(s.id)) log('Stream konnte nicht geladen werden: ' + nameFromUrl(s.url) + ' (' + error.message + ')');
   }
   if (streams.has(s.id) && hasStreamWindow(s)) {
+    s.pointsPageLoadedAt = Date.now();
     startGiveawayChatMonitor(s);
     void (async () => {
       await sleep(4500);
@@ -1799,7 +1804,7 @@ function addStreamForAccount(input, paused = false, restored = false, accountId 
     id, accountId, win: null, url, paused, timer: null, busy: false,
     liveStatus: 'checking', lastKnownLiveStatus: null, liveCheckedAt: null, offlineConfirmations: 0, offlineSinceAt: null, offlinePending: false,
     channelPoints: null, channelPointsCheckedAt: null, channelPointsStatus: 'checking', pointsBusy: false,
-    lastObservedChannelPoints:null, lastObservedChannelPointsAt:null, pointsBaselineReady:false, pointsBaselineBusy:false, watchPointsBusy:false,
+    lastObservedChannelPoints:null, lastObservedChannelPointsAt:null, pointsBaselineReady:false, pointsBaselineBusy:false, pointsPageLoadedAt:null, watchPointsBusy:false,
     pendingWatchPointsCheck:false, pendingWatchPointsMinutes:0,
     statusTimer: null, statusStartTimeout: null, statusBusy: false, onPageLoaded: null,
     assistTimer: null, probeBusy: false, watchTimer: null, giveawayTimer:null, giveawayPollBusy:false, watchLastTickAt: null,
