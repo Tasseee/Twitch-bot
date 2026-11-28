@@ -901,6 +901,74 @@ function startTimer(s) {
   s.timer = setInterval(() => tick(s), getBonusCheckIntervalMs());
 }
 
+async function readChannelPointsValue(s) {
+  if (!hasStreamWindow(s)) return null;
+  const wc = s.win.webContents;
+  if (!wc || wc.isDestroyed() || wc.isLoading()) return null;
+  try {
+    const result = await wc.executeJavaScript(CHANNEL_POINTS_JS);
+    if (result && result.ok && Number.isInteger(result.points) && result.points >= 0) {
+      s.channelPoints = result.points;
+      s.channelPointsCheckedAt = Date.now();
+      s.channelPointsStatus = 'ok';
+      sendState();
+      return result.points;
+    }
+  } catch { /* Twitch-Ansicht lädt oder der Punktestand ist gerade nicht lesbar */ }
+  return null;
+}
+
+async function verifyBonusPointsIncrease(s, pointsBefore) {
+  const channel = nameFromUrl(s.url);
+  if (!Number.isInteger(pointsBefore)) {
+    log(channel + ': Truhe wurde geklickt, aber der Punktestand davor war nicht lesbar. Die 50 Punkte werden deshalb nicht als bestätigt gezählt.');
+    return false;
+  }
+
+  let lastReadablePoints = null;
+  const attempts = 6;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    await sleep(1500);
+    if (!hasStreamWindow(s)) return false;
+    const pointsAfter = await readChannelPointsValue(s);
+    if (Number.isInteger(pointsAfter)) {
+      lastReadablePoints = pointsAfter;
+      const delta = pointsAfter - pointsBefore;
+      if (delta >= POINTS) {
+        data.history.push({
+          t:Date.now(),
+          accountId:s.accountId,
+          ch:channel.toLowerCase(),
+          p:POINTS,
+          verified:true,
+          pointsBefore,
+          pointsAfter,
+          observedDelta:delta
+        });
+        if (data.history.length > 50000) data.history.splice(0, 5000);
+        saveData();
+        log('+' + POINTS + ' Punkte bei ' + channel + ' bestätigt: Punktestand ' +
+          pointsBefore.toLocaleString('de-DE') + ' → ' + pointsAfter.toLocaleString('de-DE') +
+          ' (+' + delta.toLocaleString('de-DE') + ').');
+        sendState();
+        return true;
+      }
+    }
+  }
+
+  if (Number.isInteger(lastReadablePoints)) {
+    const delta = lastReadablePoints - pointsBefore;
+    log(channel + ': Truhe wurde geklickt, aber Twitch hat innerhalb von ' +
+      Math.round(attempts * 1.5) + ' Sekunden keine Erhöhung um mindestens ' + POINTS +
+      ' Punkte bestätigt (vorher ' + pointsBefore.toLocaleString('de-DE') +
+      ', danach ' + lastReadablePoints.toLocaleString('de-DE') +
+      ', Veränderung ' + (delta >= 0 ? '+' : '') + delta.toLocaleString('de-DE') + '). Nicht als 50 Punkte gezählt.');
+  } else {
+    log(channel + ': Truhe wurde geklickt, aber der neue Punktestand war nicht lesbar. Nicht als 50 Punkte gezählt.');
+  }
+  return false;
+}
+
 async function tick(s) {
   if (!s || s.busy || s.paused || s.liveStatus !== 'live' || s.offlinePending || !hasStreamWindow(s)) return;
   s.busy = true;
@@ -908,15 +976,16 @@ async function tick(s) {
   try {
     const wc = s.win.webContents;
     if (!wc || wc.isDestroyed() || wc.isLoading()) return;
+    // Unmittelbar vor dem Klick einen frischen Twitch-Punktestand als Basis lesen.
+    const pointsBefore = await readChannelPointsValue(s);
+    if (!hasStreamWindow(s) || s.win.webContents.isLoading()) return;
     if (await wc.executeJavaScript(CLICK_JS)) {
       log('Klickversuch bei ' + name + ': Bonus-Button gefunden und geklickt');
-      await sleep(2000);
+      await sleep(1200);
       if (!hasStreamWindow(s)) return;
       const stillThere = await s.win.webContents.executeJavaScript(EXISTS_JS);
       if (!stillThere) {
-        data.history.push({ t: Date.now(), accountId: s.accountId, ch: name.toLowerCase(), p: POINTS });
-        if (data.history.length > 50000) data.history.splice(0, 5000);
-        log('+' + POINTS + ' Punkte bei ' + name + ' abgeholt');
+        await verifyBonusPointsIncrease(s, pointsBefore);
       } else {
         log('Klick bei ' + name + ' ohne Wirkung (Button noch da), neuer Versuch folgt');
       }
