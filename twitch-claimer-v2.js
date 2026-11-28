@@ -1,4 +1,4 @@
-// Twitch Claimer 1.9.1 - Nebula Dashboard fuer zwei Accounts
+// Twitch Claimer 1.9.2 - Nebula Dashboard fuer zwei Accounts
 // Start: npx electron twitch-claimer-v2.js
 
 const { app, BrowserWindow, ipcMain, shell, powerSaveBlocker, clipboard, dialog, Notification } = require('electron');
@@ -653,7 +653,7 @@ function startWatchSession(s) {
 function recordWatchTime(s) {
   if (!s) return;
   const state = getWatchState(s);
-  if (s.liveStatus !== 'live' || s.offlinePending || !hasStreamWindow(s)) {
+  if (s.liveStatus !== 'live' || s.offlinePending || s.pageHealthPending || s.pageProblemActive || !hasStreamWindow(s)) {
     s.watchLastTickAt = null;
     return;
   }
@@ -956,7 +956,7 @@ const LIVE_STATUS_JS = `(function(){
   const loadingInPlayer = /(wird geladen|\\bloading\\b|versuche erneut|retrying)/i.test(playerText);
   const networkError = /(netzwerkfehler|network error|wiedergabefehler|playback error)/i.test(playerText);
   if (adMarkers || adText) return { status: 'unknown', ad: true, reason: 'Werbeunterbrechung im Player' };
-  if (networkError) return { status: 'unknown', reason: 'Player meldet einen Netzwerk- oder Wiedergabefehler' };
+  if (networkError) return { status: 'unknown', playerError:true, reason: 'Player meldet einen Netzwerk- oder Wiedergabefehler' };
 
   // Der Live-Header ist ein positives Signal. Twitch rendert ihn meist einige Sekunden nach dem Seitenaufruf.
   const streamTitle = document.querySelector('[data-a-target="stream-title"]');
@@ -986,6 +986,31 @@ const LIVE_STATUS_JS = `(function(){
   }
   if (loadingInPlayer) return { status: 'unknown', reason: 'Player lädt noch' };
   return { status: 'unknown', reason: 'Keine eindeutige Twitch-Live- oder Offline-Markierung gefunden' };
+})()`;
+
+// Erkennt komplett leere Twitch-Seiten/Chromium-Fehlerseiten, bevor Watchtime oder
+// Kanalpunkte weiterlaufen. Leere #root-Container gelten noch nicht als geladene Seite.
+const STREAM_PAGE_HEALTH_JS = `(function(){
+  const url = String(location.href || '');
+  const host = String(location.hostname || '').toLowerCase();
+  const isTwitch = /(^|\\.)twitch\\.tv$/.test(host);
+  const isBrowserError = location.protocol === 'chrome-error:' || url === 'about:blank';
+  const body = document.body;
+  const bodyText = String(body ? (body.innerText || body.textContent || '') : '').replace(/\\s+/g, ' ').trim();
+  const elementCount = body ? body.querySelectorAll('*').length : 0;
+  const hasTwitchContent = !!document.querySelector(
+    'main, [data-a-target="video-player"], [data-a-target="channel-root"], ' +
+    '[data-test-selector="channel-root"], [data-a-target="live-channel-stream-information"]'
+  ) || bodyText.length >= 12;
+  const blank = document.readyState === 'complete' &&
+    (isTwitch || isBrowserError) && !hasTwitchContent && elementCount <= 6;
+  return {
+    ready:document.readyState === 'complete',
+    blank,
+    bodyTextLength:bodyText.length,
+    elementCount,
+    href:url.slice(0, 300)
+  };
 })()`;
 
 // Liest den persoenlichen Channel-Points-Kontostand aus Twitches sichtbarer Chat-Leiste.
@@ -1181,6 +1206,76 @@ async function processInspectionQueue() {
   }
 }
 
+function handleStreamPageProblem(s, kind, detail) {
+  if (!s || !hasStreamWindow(s)) return;
+  const now = Date.now();
+  if (s.pageProblemKind !== kind) {
+    s.pageProblemKind = kind;
+    s.pageProblemSinceAt = now;
+    s.pageProblemChecks = 0;
+    s.pageProblemLogged = false;
+  }
+  s.pageProblemChecks = (s.pageProblemChecks || 0) + 1;
+  s.pageHealthPending = false;
+  s.pageProblemActive = true;
+  s.watchLastTickAt = null;
+  s.offlineConfirmations = 0;
+  s.offlineSinceAt = null;
+  s.offlinePending = false;
+  if (s.liveStatus !== 'unknown') s.liveStatus = 'unknown';
+
+  if (!s.pageProblemLogged) {
+    log(nameFromUrl(s.url) + ' (' + accountName(s.accountId) + '): ' + detail +
+      '. Watchtime und Punkte werden bis zur Wiederherstellung pausiert.');
+    s.pageProblemLogged = true;
+    sendState();
+  }
+
+  // Erst bei zwei getrennten Prüfungen und mindestens 25 Sekunden Abstand
+  // neu laden. Maximal drei automatische Wiederherstellungen in 30 Minuten.
+  if (s.pageProblemChecks < 2 || now - (s.pageProblemSinceAt || now) < 25000 || s.pageRecoveryBusy) return;
+  s.pageRecoveryTimes = (s.pageRecoveryTimes || []).filter(t => now - t < 30 * 60 * 1000);
+  const lastRecovery = Number(s.pageRecoveryTimes[s.pageRecoveryTimes.length - 1]) || 0;
+  if (s.pageRecoveryTimes.length >= 3 || (lastRecovery && now - lastRecovery < 2 * 60 * 1000)) {
+    if (!s.pageRecoveryLimitLogged && s.pageRecoveryTimes.length >= 3) {
+      log(nameFromUrl(s.url) + ': automatische Seiten-Wiederherstellung ist für 30 Minuten begrenzt. Bitte das Streamfenster einmal manuell anzeigen und prüfen.');
+      s.pageRecoveryLimitLogged = true;
+    }
+    return;
+  }
+
+  s.pageRecoveryTimes.push(now);
+  s.pageRecoveryBusy = true;
+  log(nameFromUrl(s.url) + ': leere/gestörte Twitch-Seite erkannt. Automatischer Neuladeversuch ' +
+    s.pageRecoveryTimes.length + '/3.');
+  try {
+    const wc = s.win && s.win.webContents;
+    if (wc && !wc.isDestroyed() && !wc.isLoading()) wc.reload();
+  } catch (error) {
+    log(nameFromUrl(s.url) + ': Neuladen der Twitch-Seite fehlgeschlagen: ' + error.message);
+  } finally {
+    s.pageRecoveryBusy = false;
+  }
+  sendState();
+}
+
+function clearStreamPageProblem(s) {
+  if (!s) return;
+  const hadProblem = !!s.pageProblemActive;
+  s.pageHealthPending = false;
+  s.pageProblemActive = false;
+  s.pageProblemKind = null;
+  s.pageProblemSinceAt = null;
+  s.pageProblemChecks = 0;
+  s.pageProblemLogged = false;
+  s.pageRecoveryLimitLogged = false;
+  if (hadProblem) {
+    s.watchLastTickAt = s.liveStatus === 'live' ? Date.now() : null;
+    log(nameFromUrl(s.url) + ': Twitch-Seite ist wieder erreichbar. Watchtime- und Punkteprüfung laufen weiter.');
+    sendState();
+  }
+}
+
 async function checkLiveStatus(s) {
   if (!s || s.statusBusy || !hasStreamWindow(s)) return;
   const win = s.win;
@@ -1189,7 +1284,17 @@ async function checkLiveStatus(s) {
 
   s.statusBusy = true;
   try {
+    const health = await wc.executeJavaScript(STREAM_PAGE_HEALTH_JS);
+    if (health && health.blank) {
+      handleStreamPageProblem(s, 'blank', 'komplett leere oder weiße Streamseite erkannt');
+      return;
+    }
     const result = await wc.executeJavaScript(LIVE_STATUS_JS);
+    if (result && result.playerError) {
+      handleStreamPageProblem(s, 'player-error', result.reason || 'Player-Wiedergabefehler erkannt');
+      return;
+    }
+    clearStreamPageProblem(s);
     // Das Partnerfenster kann waehrend der asynchronen Pruefung wegen eines
     // bestaetigten OFFLINE-Status geschlossen worden sein. Dann kein LIVE mehr setzen.
     if (!hasStreamWindow(s) || s.win !== win) return;
@@ -1284,7 +1389,7 @@ async function checkLiveStatus(s) {
 }
 
 async function readChannelPointsValue(s) {
-  if (!s || !hasStreamWindow(s) || s.pointsBusy) return null;
+  if (!s || s.pageHealthPending || s.pageProblemActive || !hasStreamWindow(s) || s.pointsBusy) return null;
   const wc = s.win.webContents;
   if (!wc || wc.isDestroyed() || wc.isLoading()) return null;
 
@@ -1532,6 +1637,8 @@ function startLiveStatusMonitor(s) {
   }
   s.statusTimer = setInterval(() => enqueueInspection(s), getAutomationProfile().liveStatusMs);
   s.onPageLoaded = () => {
+    s.pageHealthPending = true;
+    s.watchLastTickAt = null;
     clearTimeout(s.statusStartTimeout);
     s.statusStartTimeout = setTimeout(() => enqueueInspection(s), LIVE_STATUS_INITIAL_DELAY_MS);
   };
@@ -1630,7 +1737,7 @@ async function verifyBonusPointsIncrease(s, pointsBefore) {
 }
 
 async function tick(s) {
-  if (!s || s.busy || s.paused || s.liveStatus !== 'live' || s.offlinePending || !hasStreamWindow(s)) return;
+  if (!s || s.busy || s.paused || s.liveStatus !== 'live' || s.offlinePending || s.pageHealthPending || s.pageProblemActive || !hasStreamWindow(s)) return;
   s.busy = true;
   const name = nameFromUrl(s.url);
   try {
@@ -2183,6 +2290,12 @@ function createStreamWindow(s, show = false, minimizeOnReady = true) {
     }
   });
   win.webContents.setAudioMuted(true);
+  win.webContents.on('did-start-loading', () => {
+    if (s.win === win) {
+      s.pageHealthPending = true;
+      s.watchLastTickAt = null;
+    }
+  });
   win.webContents.on('did-fail-load', (_e, code, desc) => {
     if (code !== -3 && streams.has(s.id)) log('Ladefehler bei ' + name + ': ' + desc);
   });
@@ -2302,6 +2415,8 @@ function addStreamForAccount(input, paused = false, restored = false, accountId 
     pendingWatchPointsCheck:false, pendingWatchPointsMinutes:0,
     statusTimer: null, statusStartTimeout: null, statusBusy: false, onPageLoaded: null,
     assistTimer: null, probeBusy: false, watchTimer: null, giveawayTimer:null, giveawayPollBusy:false, watchLastTickAt: null,
+    pageHealthPending:true, pageProblemActive:false, pageProblemKind:null, pageProblemSinceAt:null, pageProblemChecks:0,
+    pageProblemLogged:false, pageRecoveryBusy:false, pageRecoveryTimes:[], pageRecoveryLimitLogged:false,
     lastWatchSaveAt: 0, lastWatchUiUpdateAt: 0, inspectionQueued: false, openQueueEntry: null, showAfterOpen: false
   };
   streams.set(id, s);
@@ -3918,7 +4033,7 @@ app.whenReady().then(() => {
     height: 940,
     minWidth: 960,
     minHeight: 700,
-    title: 'Twitch Claimer 1.9.0 · Nebula Dashboard',
+    title: 'Twitch Claimer 1.9.2 · Nebula Dashboard',
     show: false,
     webPreferences: { nodeIntegration: true, contextIsolation: false }
   });
