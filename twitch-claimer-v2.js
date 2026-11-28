@@ -90,6 +90,7 @@ let statsCache = null;
 let statsCacheAt = 0;
 const eventSubClients = new Map();
 const eventSubReconnectTimers = new Map();
+const twitchOAuthCancelHandlers = new Map();
 let eventSubSyncTimer = null;
 const CHAT_CAPTURE_JS = "(function(){\n  const selector = '[data-a-target=\"chat-line-message\"]';\n  if (!document.body) return [];\n  let state = window.__tcGiveawayChatState;\n  if (!state) {\n    const queue = [];\n    const lastSignature = new WeakMap();\n    const readRow = row => {\n      if (!row) return null;\n      const user = row.querySelector('[data-a-target=\"chat-message-username\"]');\n      const body = row.querySelector('[data-a-target=\"chat-line-message-body\"]');\n      const username = String(user ? (user.innerText || user.textContent) : '').trim().replace(/^@/, '');\n      const message = String(body ? (body.innerText || body.textContent) : '').replace(/\\s+/g, ' ').trim();\n      return username && message ? { username, message } : null;\n    };\n    const remember = (row, emit) => {\n      if (!row || !row.matches || !row.matches(selector)) return;\n      const item = readRow(row);\n      if (!item) return;\n      const signature = item.username.toLowerCase() + '\\n' + item.message;\n      if (lastSignature.get(row) === signature) return;\n      lastSignature.set(row, signature);\n      if (emit) {\n        queue.push(item);\n        if (queue.length > 500) queue.splice(0, queue.length - 500);\n      }\n    };\n    const collect = (node, emit) => {\n      if (!node || node.nodeType !== 1) return;\n      if (node.matches && node.matches(selector)) remember(node, emit);\n      const parentRow = node.closest && node.closest(selector);\n      if (parentRow) remember(parentRow, emit);\n      if (node.querySelectorAll) node.querySelectorAll(selector).forEach(row => remember(row, emit));\n    };\n    document.querySelectorAll(selector).forEach(row => remember(row, false));\n    const observer = new MutationObserver(records => {\n      for (const record of records) {\n        const target = record.target && (record.target.nodeType === 1 ? record.target : record.target.parentElement);\n        const row = target && target.closest ? target.closest(selector) : null;\n        if (row) remember(row, true);\n        for (const node of record.addedNodes || []) collect(node, true);\n      }\n    });\n    observer.observe(document.body, { childList:true, subtree:true, characterData:true });\n    state = { queue, observer, lastSignature };\n    window.__tcGiveawayChatState = state;\n  }\n  return state.queue.splice(0, 200);\n})()";
 const GIVEAWAY_SEND_JS = "(async function(message, expectedUsername){\n  const readText = el => el ? String(el.isContentEditable ? (el.innerText || el.textContent || '') : (el.value || '')).replace(/\\u00a0/g, ' ').trim() : '';\n  const norm = value => String(value || '').replace(/\\s+/g, ' ').trim();\n  const visible = el => {\n    if (!el || !el.isConnected) return false;\n    const rect = el.getBoundingClientRect();\n    const style = window.getComputedStyle(el);\n    return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';\n  };\n  const hasEcho = () => [...document.querySelectorAll('[data-a-target=\"chat-line-message\"]')].slice(-100).some(row => {\n    const user = row.querySelector('[data-a-target=\"chat-message-username\"]');\n    const body = row.querySelector('[data-a-target=\"chat-line-message-body\"]');\n    const name = norm(user ? (user.innerText || user.textContent) : '').replace(/^@/, '').toLowerCase();\n    const text = norm(body ? (body.innerText || body.textContent) : '');\n    return name === String(expectedUsername || '').toLowerCase() && text === String(message || '');\n  });\n  const selectors = [\n    '[data-a-target=\"chat-input\"][contenteditable=\"true\"]',\n    '[data-a-target=\"chat-input\"] [contenteditable=\"true\"]',\n    'textarea[data-a-target=\"chat-input\"]',\n    'input[data-a-target=\"chat-input\"]',\n    '[role=\"textbox\"][contenteditable=\"true\"]'\n  ];\n  let input = null;\n  // Twitch rendert den Chat-Editor teils deutlich nach dem Seiten-Load.\n  // Deshalb begrenzt auf bis zu 7 Sekunden warten statt sofort abzubrechen.\n  for (let attempt = 0; attempt < 14 && !input; attempt++) {\n    for (const selector of selectors) {\n      input = [...document.querySelectorAll(selector)].find(el =>\n        visible(el) && (el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') &&\n        !el.disabled && el.getAttribute('aria-disabled') !== 'true'\n      );\n      if (input) break;\n    }\n    if (!input && attempt < 13) await new Promise(resolve => setTimeout(resolve, 500));\n  }\n  if (!input) return { ok:false, attempted:false, needsEnter:false, reason:'Twitch-Chat-Eingabefeld nicht gefunden oder nicht aktiv. Bitte Login und Chat prüfen.' };\n  try {\n    input.focus();\n    if (input.isContentEditable) {\n      const selection = window.getSelection();\n      const range = document.createRange();\n      range.selectNodeContents(input);\n      selection.removeAllRanges();\n      selection.addRange(range);\n      document.execCommand('delete', false, null);\n      document.execCommand('insertText', false, message);\n    } else {\n      const proto = input.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;\n      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;\n      if (setter) setter.call(input, message); else input.value = message;\n    }\n    input.dispatchEvent(new InputEvent('input', { bubbles:true, composed:true, inputType:'insertText', data:message }));\n    input.dispatchEvent(new Event('change', { bubbles:true }));\n    await new Promise(resolve => setTimeout(resolve, 350));\n    if (readText(input) !== message) {\n      return { ok:false, attempted:false, needsEnter:false, reason:'Twitch hat den Text nicht korrekt im Chat-Eingabefeld übernommen.' };\n    }\n    const form = input.closest('form');\n    const send = document.querySelector('[data-a-target=\"chat-send-button\"]') ||\n      (form && form.querySelector('button[type=\"submit\"],button:not([type])'));\n    if (!send || send.disabled || send.getAttribute('aria-disabled') === 'true') {\n      return { ok:false, attempted:false, needsEnter:true, reason:'Senden-Button fehlt oder ist deaktiviert; Enter-Fallback wird versucht.' };\n    }\n    send.click();\n    for (let attempt = 0; attempt < 8; attempt++) {\n      await new Promise(resolve => setTimeout(resolve, 350));\n      if (hasEcho()) return { ok:true, confirmed:true, attempted:true, method:'button-echo' };\n      if (readText(input) === '') return { ok:true, confirmed:false, attempted:true, method:'button' };\n    }\n    if (readText(input) === message) {\n      return { ok:false, confirmed:false, attempted:true, needsEnter:true, reason:'Button-Klick hat den Text nicht abgeschickt; Enter-Fallback wird versucht.' };\n    }\n    return { ok:true, confirmed:false, attempted:true, method:'button-pending' };\n  } catch (error) {\n    return { ok:false, attempted:false, needsEnter:true, reason:String(error && error.message || error) };\n  }\n})(__MESSAGE__, __USERNAME__)";
@@ -1857,6 +1858,9 @@ async function getValidTwitchApiAuth(accountId) {
 }
 async function connectTwitchApiAccount(accountId) {
   if (!ACCOUNTS.some(account => account.id === accountId)) throw new Error('Unbekannter Account.');
+  if (twitchOAuthCancelHandlers.size > 0) {
+    throw new Error('Ein anderer Twitch-Login läuft bereits. Bitte erst diesen Login abschließen oder das Programm neu starten.');
+  }
   const clientId = String(data.settings.twitchApiClientId || '').trim();
   if (!/^[A-Za-z0-9]{10,80}$/.test(clientId)) {
     throw new Error('Bitte zuerst eine gültige Twitch Client-ID in den Giveaway-API-Einstellungen eintragen.');
@@ -1879,6 +1883,8 @@ async function connectTwitchApiAccount(accountId) {
 
   const code = await new Promise((resolve, reject) => {
     let settled = false;
+    let timeout = null;
+    let cancel = null;
     const server = http.createServer((request, response) => {
       const remote = String(request.socket.remoteAddress || '');
       if (!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(remote)) {
@@ -1925,11 +1931,16 @@ async function connectTwitchApiAccount(accountId) {
     const finish = (error, value) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timeout);
+      if (timeout) clearTimeout(timeout);
+      if (cancel && twitchOAuthCancelHandlers.get(accountId) === cancel) {
+        twitchOAuthCancelHandlers.delete(accountId);
+      }
       try { server.close(); } catch {}
       if (error) reject(error); else resolve(value);
     };
-    const timeout = setTimeout(() => finish(new Error('Twitch-Login ist nach fünf Minuten abgelaufen.')), 5 * 60 * 1000);
+    cancel = () => finish(new Error('Twitch-Login wurde beim Beenden der App abgebrochen.'));
+    twitchOAuthCancelHandlers.set(accountId, cancel);
+    timeout = setTimeout(() => finish(new Error('Twitch-Login ist nach fünf Minuten abgelaufen.')), 5 * 60 * 1000);
     server.once('error', error => finish(new Error('Lokaler Twitch-Callback konnte nicht gestartet werden (Port ' + TWITCH_API_OAUTH_PORT + '): ' + error.message)));
     server.listen(TWITCH_API_OAUTH_PORT, 'localhost', () => {
       shell.openExternal(authorize.toString()).catch(error => finish(new Error('Twitch-Login konnte nicht im Browser geöffnet werden: ' + error.message)));
@@ -4573,8 +4584,10 @@ app.whenReady().then(() => {
   });
   ipcMain.on('connectTwitchApi', (_event, accountId) => {
     void connectTwitchApiAccount(accountId).catch(error => {
-      log('Twitch API-Verbindung für ' + accountName(accountId) + ' fehlgeschlagen: ' + String(error.message || error).slice(0, 220));
-      sendState();
+      if (!quitting) {
+        log('Twitch API-Verbindung für ' + accountName(accountId) + ' fehlgeschlagen: ' + String(error.message || error).slice(0, 220));
+        sendState();
+      }
     });
   });
   ipcMain.on('disconnectTwitchApi', (_event, accountId) => disconnectTwitchApiAccount(accountId));
@@ -4678,6 +4691,8 @@ app.whenReady().then(() => {
 
 app.on('before-quit', () => {
   quitting = true;
+  for (const cancel of [...twitchOAuthCancelHandlers.values()]) cancel();
+  twitchOAuthCancelHandlers.clear();
   if (giveawayAlertTimer) { clearTimeout(giveawayAlertTimer); giveawayAlertTimer = null; }
   if (performanceTimer) { clearInterval(performanceTimer); performanceTimer = null; }
   if (eventSubSyncTimer) { clearInterval(eventSubSyncTimer); eventSubSyncTimer = null; }
