@@ -59,7 +59,7 @@ const loginAssistTimers = new Map();
 let selectedAccountId = DEFAULT_ACCOUNT_ID;
 let powerSaveBlockerId = null;
 
-let data = { accounts: ACCOUNTS.map(a => ({ ...a })), selectedAccountId: DEFAULT_ACCOUNT_ID, streams: [], history: [], watchHistory: [], streakHistory: [], watchState: {}, watchMultipliers: {}, giveaways: [], log: [], settings: { autoReload: false, openStreamsInBothAccounts: true, reloadIntervalMinutes: 20, bonusCheckSeconds: DEFAULT_CHECK_SECONDS, keepAwake: true, desktopNotifications: true, giveaway: { ...DEFAULT_GIVEAWAY_SETTINGS, accountUsernames: { 'account-1':'', 'account-2':'' } } } };
+let data = { accounts: ACCOUNTS.map(a => ({ ...a })), selectedAccountId: DEFAULT_ACCOUNT_ID, streams: [], history: [], watchHistory: [], streakHistory: [], watchState: {}, watchMultipliers: {}, giveaways: [], log: [], settings: { autoReload: false, openStreamsInBothAccounts: true, reloadIntervalMinutes: 20, bonusCheckSeconds: DEFAULT_CHECK_SECONDS, keepAwake: true, desktopNotifications: true, automationMode:'balanced', giveaway: { ...DEFAULT_GIVEAWAY_SETTINGS, accountUsernames: { 'account-1':'', 'account-2':'' } } } };
 const streams = new Map(); // id -> { id, win, url, paused, timer, busy, liveStatus, statusTimer }
 let autoReloadTimer = null;
 let offlineRetryTimer = null;
@@ -204,7 +204,9 @@ function loadData() {
       reloadIntervalMinutes: [15, 20, 30, 60].includes(reloadInterval) ? reloadInterval : 20,
       bonusCheckSeconds: [10, 15, 30].includes(bonusInterval) ? bonusInterval : DEFAULT_CHECK_SECONDS,
       keepAwake: savedSettings.keepAwake !== false,
-      desktopNotifications: savedSettings.desktopNotifications !== false
+      desktopNotifications: savedSettings.desktopNotifications !== false,
+      automationMode:['responsive','balanced','energy'].includes(savedSettings.automationMode)
+        ? savedSettings.automationMode : 'balanced'
     };
     const savedGiveaway = savedSettings.giveaway && typeof savedSettings.giveaway === 'object' ? savedSettings.giveaway : {};
     const savedUsernames = savedGiveaway.accountUsernames && typeof savedGiveaway.accountUsernames === 'object' ? savedGiveaway.accountUsernames : {};
@@ -377,6 +379,37 @@ function getReloadIntervalMs() {
   const minutes = Number(data.settings.reloadIntervalMinutes) || 20;
   return minutes * 60 * 1000;
 }
+
+const AUTOMATION_PROFILES = Object.freeze({
+  responsive:{
+    label:'Responsive',
+    liveStatusMs:30 * 1000,
+    inspectionGapMs:900,
+    pageAssistantMs:20 * 1000,
+    watchTickMs:15 * 1000,
+    giveawayPollMs:2500
+  },
+  balanced:{
+    label:'Balanced',
+    liveStatusMs:LIVE_STATUS_INTERVAL_MS,
+    inspectionGapMs:INSPECTION_GAP_MS,
+    pageAssistantMs:PAGE_ASSIST_INTERVAL_MS,
+    watchTickMs:WATCH_TIME_TICK_MS,
+    giveawayPollMs:GIVEAWAY_CHAT_POLL_MS
+  },
+  energy:{
+    label:'Energiesparen',
+    liveStatusMs:120 * 1000,
+    inspectionGapMs:3000,
+    pageAssistantMs:60 * 1000,
+    watchTickMs:60 * 1000,
+    giveawayPollMs:8000
+  }
+});
+
+function getAutomationProfile() {
+  return AUTOMATION_PROFILES[data.settings.automationMode] || AUTOMATION_PROFILES.balanced;
+}
 function getAccountPartition(accountId) {
   // Account 1 übernimmt die bisherige Session-ID, damit das vorhandene Login
   // und dessen Cookies weiterverwendet werden. Account 2 bleibt getrennt.
@@ -460,7 +493,7 @@ function recordWatchTime(s) {
   const elapsed = now - s.watchLastTickAt;
   s.watchLastTickAt = now;
   // Große Verzögerungen (z. B. PC-Aufwachen) nicht als Watchzeit zählen.
-  const delta = Math.min(Math.max(elapsed, 0), WATCH_TIME_TICK_MS * 3);
+  const delta = Math.min(Math.max(elapsed, 0), getAutomationProfile().watchTickMs * 3);
   if (!delta) return;
 
   state.totalWatchMs += delta;
@@ -521,7 +554,8 @@ function finishWatchSession(s) {
 
 function startWatchTimeTimer(s) {
   clearInterval(s.watchTimer);
-  s.watchTimer = setInterval(() => recordWatchTime(s), WATCH_TIME_TICK_MS);
+  s.watchLastTickAt = Date.now();
+  s.watchTimer = setInterval(() => recordWatchTime(s), getAutomationProfile().watchTickMs);
 }
 
 function sendPerformanceMetrics() {
@@ -647,7 +681,8 @@ function sendState() {
       reloadIntervalMinutes: Number(data.settings.reloadIntervalMinutes) || 20,
       bonusCheckSeconds: Number(data.settings.bonusCheckSeconds) || DEFAULT_CHECK_SECONDS,
       keepAwake: data.settings.keepAwake !== false,
-      desktopNotifications: data.settings.desktopNotifications !== false
+      desktopNotifications: data.settings.desktopNotifications !== false,
+      automationMode:data.settings.automationMode || 'balanced'
     },
     giveaway:{
       settings:JSON.parse(JSON.stringify(data.settings.giveaway || DEFAULT_GIVEAWAY_SETTINGS)),
@@ -659,6 +694,7 @@ function sendState() {
       inspectionQueueLength:inspectionQueue.length,
       inspectionQueueBusy:!!inspectionQueueBusy,
       giveawayEnabled:!!(data.settings.giveaway && data.settings.giveaway.enabled),
+      mode:data.settings.automationMode || 'balanced',
       giveawaySendQueuePending:Number(giveawaySendQueuePending) || 0,
       giveawaySendRunning:!!giveawaySendRunning
     },
@@ -859,7 +895,7 @@ function startPageAssistant(win, label) {
       }
     } catch { /* Twitch navigiert oder rendert gerade */ }
     finally { busy = false; }
-  }, PAGE_ASSIST_INTERVAL_MS);
+  }, getAutomationProfile().pageAssistantMs);
 }
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
@@ -921,7 +957,7 @@ async function processInspectionQueue() {
       } finally {
         s.inspectionQueued = false;
       }
-      await sleep(INSPECTION_GAP_MS);
+      await sleep(getAutomationProfile().inspectionGapMs);
     }
   } finally {
     inspectionQueueBusy = false;
@@ -1275,7 +1311,10 @@ function startLiveStatusMonitor(s) {
   if (!hasStreamWindow(s)) return;
   clearInterval(s.statusTimer);
   clearTimeout(s.statusStartTimeout);
-  s.statusTimer = setInterval(() => enqueueInspection(s), LIVE_STATUS_INTERVAL_MS);
+  if (s.onPageLoaded && s.win && !s.win.isDestroyed()) {
+    try { s.win.webContents.removeListener('did-finish-load', s.onPageLoaded); } catch { /* Navigation/Close */ }
+  }
+  s.statusTimer = setInterval(() => enqueueInspection(s), getAutomationProfile().liveStatusMs);
   s.onPageLoaded = () => {
     clearTimeout(s.statusStartTimeout);
     s.statusStartTimeout = setTimeout(() => enqueueInspection(s), LIVE_STATUS_INITIAL_DELAY_MS);
@@ -1841,7 +1880,7 @@ function startGiveawayChatMonitor(stream) {
   clearInterval(stream.giveawayTimer);
   stream.giveawayTimer = null;
   if (!data.settings.giveaway || !data.settings.giveaway.enabled || !hasStreamWindow(stream)) return;
-  stream.giveawayTimer = setInterval(() => pollGiveawayChat(stream), GIVEAWAY_CHAT_POLL_MS);
+  stream.giveawayTimer = setInterval(() => pollGiveawayChat(stream), getAutomationProfile().giveawayPollMs);
   pollGiveawayChat(stream);
 }
 function setGiveawaySettings(input) {
@@ -2124,6 +2163,29 @@ function setBonusCheckInterval(seconds) {
   }
   saveData();
   log('Bonus-Pruefintervall auf ' + value + ' Sekunden gesetzt.');
+}
+
+function setAutomationMode(mode) {
+  if (!Object.prototype.hasOwnProperty.call(AUTOMATION_PROFILES, mode)) return;
+  data.settings.automationMode = mode;
+  for (const stream of streams.values()) {
+    if (!hasStreamWindow(stream)) continue;
+    clearInterval(stream.assistTimer);
+    stream.assistTimer = startPageAssistant(stream.win, nameFromUrl(stream.url));
+    startWatchTimeTimer(stream);
+    startLiveStatusMonitor(stream);
+    startGiveawayChatMonitor(stream);
+    if (!stream.paused) startTimer(stream);
+  }
+  for (const [accountId, win] of loginWins) {
+    if (!win || win.isDestroyed()) continue;
+    const existing = loginAssistTimers.get(accountId);
+    if (existing) clearInterval(existing);
+    loginAssistTimers.set(accountId, startPageAssistant(win, 'Twitch-Login (' + accountName(accountId) + ')'));
+  }
+  saveData();
+  log('Automatisierungsmodus auf ' + AUTOMATION_PROFILES[mode].label + ' gesetzt.');
+  sendState();
 }
 
 function setKeepAwakeEnabled(enabled) {
@@ -2954,6 +3016,8 @@ const HTML = `<!DOCTYPE html>
       </div>
       <div class="settings-block">
         <strong>Automatische Abläufe</strong>
+        <div class="settings-line"><label for="automationMode">Automatisierungsmodus</label><select class="control-select" id="automationMode"><option value="responsive">Responsive – schneller</option><option value="balanced">Balanced – empfohlen</option><option value="energy">Energiesparen – weniger CPU</option></select></div>
+        <small>Der Modus passt Hintergrund-Prüfintervalle an. Deine Bonus-Truhen-Einstellung und deine gespeicherten Giveaway-Werte bleiben separat erhalten.</small>
         <div class="settings-line"><label><input id="autoReload" type="checkbox"> Automatisches Neuladen aktivieren</label></div>
         <div class="settings-line"><label for="reloadInterval">Reload-Abstand</label><select class="control-select" id="reloadInterval"><option value="15">15 Minuten</option><option value="20">20 Minuten</option><option value="30">30 Minuten</option><option value="60">60 Minuten</option></select></div>
         <small>Nur bestätigte OFFLINE-Seiten werden neu geladen. LIVE-Streams und unklare Status werden übersprungen.</small>
@@ -3012,6 +3076,7 @@ const HTML = `<!DOCTYPE html>
   $('reloadInterval').onchange = () => ipcRenderer.send('setReloadInterval', $('reloadInterval').value);
   $('bonusInterval').onchange = () => ipcRenderer.send('setBonusCheckInterval', $('bonusInterval').value);
   $('keepAwake').onchange = () => ipcRenderer.send('setKeepAwake', $('keepAwake').checked);
+  $('automationMode').onchange = () => ipcRenderer.send('setAutomationMode', $('automationMode').value);
   $('desktopNotifications').onchange = () => ipcRenderer.send('setDesktopNotifications', $('desktopNotifications').checked);
   $('accountSelect').onchange = () => ipcRenderer.send('setActiveAccount', $('accountSelect').value);
   $('startAll').onclick = () => ipcRenderer.send('startAll');
@@ -3195,6 +3260,8 @@ const HTML = `<!DOCTYPE html>
     $('automationOpenWindows').textContent = fmt(Number(a.openWindows) || 0);
     $('automationQueuedChecks').textContent = fmt(Number(a.inspectionQueueLength) || 0);
     $('automationQueuedSends').textContent = fmt(Number(a.giveawaySendQueuePending) || 0);
+    const modeNames = { responsive:'Responsive', balanced:'Balanced', energy:'Energiesparen' };
+    $('automationModeTag').textContent = modeNames[a.mode] || 'Balanced';
     const sending = a.giveawaySendRunning ? 'Ein Giveaway-Sendevorgang läuft gerade.' : 'Keine Giveaway-Nachricht wird gerade gesendet.';
     $('automationFoot').textContent = (a.giveawayEnabled ? 'Giveaway-Überwachung aktiv' : 'Giveaway-Überwachung ausgeschaltet') +
       ' · ' + (a.inspectionQueueBusy ? 'Prüfwarteschlange arbeitet' : 'Prüfwarteschlange bereit') +
@@ -3370,6 +3437,7 @@ const HTML = `<!DOCTYPE html>
     $('bonusInterval').value = String(settings.bonusCheckSeconds || 15);
     $('keepAwake').checked = settings.keepAwake !== false;
     $('desktopNotifications').checked = settings.desktopNotifications !== false;
+    $('automationMode').value = settings.automationMode || 'balanced';
     $('modeHint').textContent = settings.openStreamsInBothAccounts !== false
       ? 'Doppelbetrieb ist aktiv: Jeder neue Kanal wird in zwei getrennten Twitch-Sessions geöffnet.'
       : 'Einzelbetrieb ist aktiv: Neue Kanäle werden nur dem oben ausgewählten Account zugeordnet.';
@@ -3534,6 +3602,7 @@ app.whenReady().then(() => {
   ipcMain.on('setReloadInterval', (_e, minutes) => setReloadInterval(minutes));
   ipcMain.on('setBonusCheckInterval', (_e, seconds) => setBonusCheckInterval(seconds));
   ipcMain.on('setKeepAwake', (_e, enabled) => setKeepAwakeEnabled(enabled));
+  ipcMain.on('setAutomationMode', (_e, mode) => setAutomationMode(mode));
   ipcMain.on('setDesktopNotifications', (_e, enabled) => {
     data.settings.desktopNotifications = !!enabled;
     saveData();
