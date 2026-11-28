@@ -1002,11 +1002,24 @@ const STREAM_PAGE_HEALTH_JS = `(function(){
     'main, [data-a-target="video-player"], [data-a-target="channel-root"], ' +
     '[data-test-selector="channel-root"], [data-a-target="live-channel-stream-information"]'
   ) || bodyText.length >= 12;
+  const player = document.querySelector('[data-a-target="video-player"]') ||
+    document.querySelector('.video-player') || document.querySelector('.persistent-player');
+  const video = player ? player.querySelector('video') : document.querySelector('video');
+  const title = document.querySelector('[data-a-target="stream-title"]');
+  const viewers = document.querySelector('[data-a-target="animated-channel-viewers-count"]');
+  const uptime = document.querySelector('.live-time');
+  const hasLiveHeader = !!(title && viewers && uptime && String(uptime.innerText || uptime.textContent || '').trim());
+  const playerText = String(player ? (player.innerText || player.textContent || '') : '').slice(0, 2500);
+  const playerNetworkError = /(netzwerkfehler|network error|wiedergabefehler|playback error)/i.test(playerText);
+  const mediaError = !!(video && (video.error || Number(video.networkState) === 3));
+  const playerError = hasLiveHeader && (playerNetworkError || mediaError);
   const blank = document.readyState === 'complete' &&
     (isTwitch || isBrowserError) && !hasTwitchContent && elementCount <= 6;
   return {
     ready:document.readyState === 'complete',
     blank,
+    playerError,
+    playerErrorReason:playerError ? 'Twitch-LIVE-Seite meldet einen HTML5-Video-/Netzwerkfehler' : '',
     bodyTextLength:bodyText.length,
     elementCount,
     href:url.slice(0, 300)
@@ -1287,6 +1300,10 @@ async function checkLiveStatus(s) {
     const health = await wc.executeJavaScript(STREAM_PAGE_HEALTH_JS);
     if (health && health.blank) {
       handleStreamPageProblem(s, 'blank', 'komplett leere oder weiße Streamseite erkannt');
+      return;
+    }
+    if (health && health.playerError) {
+      handleStreamPageProblem(s, 'player-error', health.playerErrorReason || 'HTML5-Playerfehler erkannt');
       return;
     }
     const result = await wc.executeJavaScript(LIVE_STATUS_JS);
