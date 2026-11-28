@@ -154,6 +154,17 @@ TROUBLESHOOTING
 - If a Twitch page appears logged out, use the login button for that account.
 
 
+AUTOMATION PROFILES
+- Select Responsive, Balanced, or Energiesparen in Settings.
+- Responsive uses faster LIVE-status checks, tighter inspection spacing, more
+  frequent helper/watch-time ticks, and quicker Giveaway chat polling.
+- Balanced is the default and uses the existing 60-second LIVE check, 1.8-second
+  inspection gap, 30-second helper/watch ticks, and 5-second Giveaway polling.
+- Energiesparen stretches background checks and chat polling to reduce CPU work.
+- These profiles only adjust the background task cadence. The manually selected
+  bonus-chest interval (10, 15, or 30 seconds), stored channels, account sessions,
+  and Giveaway settings are kept separately and are not overwritten by a profile.
+
 PERFORMANCE / RESOURCE SAVING
 - Twitch stream windows use Chromium background throttling while minimized/hidden.
   The main-process checks continue, but Twitch's background page rendering may
