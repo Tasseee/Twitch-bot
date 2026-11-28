@@ -71,6 +71,7 @@ const inspectionQueue = [];
 let inspectionQueueBusy = false;
 let nextId = 1;
 let mainWin;
+let overlayWin = null;
 let giveawayAlertTimer = null;
 let performanceTimer = null;
 let quitting = false;
@@ -379,6 +380,100 @@ function stats() {
 }
 
 // ---------- Protokoll ----------
+function updateFloatingOverlay() {
+  if (!overlayWin || overlayWin.isDestroyed() || !overlayWin.webContents || overlayWin.webContents.isDestroyed()) return;
+  const active = [...streams.values()].filter(stream=>!stream.paused).length;
+  const live = [...streams.values()].filter(stream=>stream.liveStatus==='live').length;
+  const waiting = giveawaySendQueuePending + (giveawaySendRunning ? 1 : 0);
+  try {
+    overlayWin.webContents.send('overlay-state', {
+      active, live, waiting,
+      giveaway:!!(data.settings.giveaway && data.settings.giveaway.enabled),
+      mode:(data.settings.automationMode || 'balanced')
+    });
+  } catch { /* Overlay kann während des Schließens verschwinden */ }
+}
+function toggleFloatingOverlay() {
+  if (overlayWin && !overlayWin.isDestroyed()) {
+    overlayWin.close();
+    overlayWin = null;
+    log('Floating-Overlay geschlossen.');
+    return;
+  }
+  overlayWin = new BrowserWindow({
+    width:330, height:132, minWidth:300, minHeight:112,
+    maxWidth:440, maxHeight:180,
+    title:'Twitch Claimer · Live Status',
+    frame:false, transparent:true, resizable:true,
+    alwaysOnTop:true, skipTaskbar:true,
+    webPreferences:{nodeIntegration:true,contextIsolation:false}
+  });
+  overlayWin.setAlwaysOnTop(true, 'floating');
+  overlayWin.setMenuBarVisibility(false);
+  overlayWin.on('closed',()=>{overlayWin=null;});
+  const overlayHtml = `<!doctype html><html><head><meta charset="utf-8"><style>
+  *{box-sizing:border-box}body{margin:0;background:transparent;color:#edf1ff;font:13px "Segoe UI",sans-serif}
+  .card{padding:14px 16px;border:1px solid rgba(167,139,250,.45);border-radius:16px;background:rgba(12,15,27,.94);box-shadow:0 12px 40px #0008;backdrop-filter:blur(12px)}
+  .top{display:flex;justify-content:space-between;align-items:center;font-weight:800;letter-spacing:.7px;color:#c4b5fd}
+  button{background:#27243d;border:0;color:#ddd6fe;border-radius:8px;padding:3px 8px;cursor:pointer}
+  .big{font-size:24px;font-weight:850;margin:9px 0 3px}.sub{color:#aab4ce;font-size:11px}
+  .dot{color:#4ade80} </style></head><body><div class="card">
+  <div class="top"><span>TWITCH CLAIMER · LIVE</span><button id="close">×</button></div>
+  <div class="big" id="live">Wird geladen …</div><div class="sub" id="detail">Status wird synchronisiert</div>
+  </div><script>const {ipcRenderer}=require('electron');document.getElementById('close').onclick=()=>ipcRenderer.send('closeOverlay');
+  ipcRenderer.on('overlay-state',(_e,s)=>{document.getElementById('live').textContent=s.live+' LIVE / '+s.active+' aktiv';
+  document.getElementById('detail').textContent=(s.giveaway?'Giveaway überwacht':'Giveaway aus')+' · '+s.waiting+' Sendeauftrag(e)';});</script></body></html>`;
+  overlayWin.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent(overlayHtml)).then(()=>updateFloatingOverlay()).catch(error=>log('Overlay konnte nicht geladen werden: '+error.message));
+  log('Floating-Overlay geöffnet.');
+}
+async function backupDataToFile() {
+  if (!DATA_FILE || DATA_LOAD_ERROR) return;
+  try {
+    await flushDataSave();
+    const result = await dialog.showSaveDialog(mainWin,{
+      title:'Twitch-Claimer-Daten sichern',
+      defaultPath:path.join(app.getPath('documents'),'Twitch-Claimer-Backup-'+new Date().toISOString().replace(/[:.]/g,'-')+'.json'),
+      filters:[{name:'JSON-Backup',extensions:['json']}]
+    });
+    if (result.canceled || !result.filePath) return;
+    await fs.promises.copyFile(DATA_FILE,result.filePath);
+    log('Daten-Backup erstellt: '+result.filePath);
+    dialog.showMessageBox(mainWin,{type:'info',message:'Backup wurde erstellt.',detail:result.filePath});
+  } catch(error) {
+    log('Backup fehlgeschlagen: '+error.message);
+    dialog.showErrorBox('Backup fehlgeschlagen',String(error.message||error));
+  }
+}
+async function restoreDataFromFile() {
+  if (!DATA_FILE || DATA_LOAD_ERROR) return;
+  try {
+    const result = await dialog.showOpenDialog(mainWin,{
+      title:'Twitch-Claimer-Backup auswählen',
+      properties:['openFile'],
+      filters:[{name:'JSON-Backup',extensions:['json']}]
+    });
+    if (result.canceled || !result.filePaths || !result.filePaths[0]) return;
+    const selected=result.filePaths[0];
+    const raw=await fs.promises.readFile(selected,'utf8');
+    const parsed=JSON.parse(raw);
+    if (!parsed || typeof parsed!=='object' || Array.isArray(parsed)) throw new Error('Die ausgewählte Datei enthält kein gültiges Datenobjekt.');
+    const confirm=await dialog.showMessageBox(mainWin,{
+      type:'warning',buttons:['Abbrechen','Wiederherstellen'],defaultId:0,cancelId:0,
+      message:'Backup wiederherstellen?',
+      detail:'Die aktuellen Claimer-Daten werden vorher automatisch gesichert. Die App startet danach neu.'
+    });
+    if(confirm.response!==1)return;
+    const before=DATA_FILE+'.before-restore-'+Date.now()+'.bak';
+    await fs.promises.copyFile(DATA_FILE,before);
+    const temp=DATA_FILE+'.restore.tmp';
+    await fs.promises.writeFile(temp,JSON.stringify(parsed,null,2),'utf8');
+    await fs.promises.rename(temp,DATA_FILE);
+    app.relaunch();
+    app.exit(0);
+  } catch(error) {
+    dialog.showErrorBox('Wiederherstellung fehlgeschlagen',String(error.message||error));
+  }
+}
 function showDesktopNotification(title, body, key) {
   if (data.settings.desktopNotifications === false) return false;
   if (!Notification || typeof Notification.isSupported !== 'function' || !Notification.isSupported()) return false;
@@ -715,6 +810,9 @@ function sendStateNow() {
       channelPoints: Number.isInteger(stream.channelPoints) ? stream.channelPoints : null,
       channelPointsCheckedAt: stream.channelPointsCheckedAt || null,
       channelPointsStatus: stream.channelPointsStatus || 'checking',
+      pointsBaselineReady:!!stream.pointsBaselineReady,
+      baselinePoints:Number.isInteger(stream.lastObservedChannelPoints) ? stream.lastObservedChannelPoints : null,
+      baselineCapturedAt:Number(getWatchState(stream).pointsBaselineCapturedAt) || null,
       sessionPoints: pc.sessionPoints,
       sessionBonusPoints: pc.sessionBonusPoints,
       sessionWatchPoints: pc.sessionWatchPoints,
@@ -757,7 +855,14 @@ function sendStateNow() {
       giveawayEnabled:!!(data.settings.giveaway && data.settings.giveaway.enabled),
       mode:data.settings.automationMode || 'balanced',
       giveawaySendQueuePending:Number(giveawaySendQueuePending) || 0,
-      giveawaySendRunning:!!giveawaySendRunning
+      giveawaySendRunning:!!giveawaySendRunning,
+      health:{
+        live:channelRows.filter(row=>row.liveStatus==='live').length,
+        offline:channelRows.filter(row=>row.liveStatus==='offline').length,
+        unknown:channelRows.filter(row=>row.liveStatus==='unknown'||row.liveStatus==='checking').length,
+        pointsReadable:[...streams.values()].filter(stream=>hasStreamWindow(stream)&&stream.channelPointsStatus==='ok').length,
+        baselinesReady:[...streams.values()].filter(stream=>hasStreamWindow(stream)&&stream.pointsBaselineReady).length
+      }
     },
     notifications:(data.log || []).filter(entry =>
       /(giveaway|gewinn|offline bestaetigt|offline bestätigt|\bLIVE\b|punkte|truhe|fehlgeschlagen|\bfehler\b|login)/i.test(String(entry && entry.msg || ''))
@@ -767,6 +872,7 @@ function sendStateNow() {
     log: data.log.slice(-150).reverse(),
     dataFile: DATA_FILE
   });
+  updateFloatingOverlay();
 }
 
 // ---------- Bonus-Truhe ----------
@@ -2969,6 +3075,7 @@ const HTML = `<!DOCTYPE html>
       <div class="automation-tile"><span>Giveaway-Sendequeue</span><strong id="automationQueuedSends">0</strong></div>
     </div>
     <p class="automation-foot" id="automationFoot">Wartet auf Statusdaten …</p>
+    <p class="automation-foot" id="automationHealth">Diagnose wird geladen …</p>
   </section>
 
   <section class="panel performance-panel">
@@ -3093,6 +3200,12 @@ const HTML = `<!DOCTYPE html>
         <strong>Windows</strong>
         <div class="settings-line"><label><input id="keepAwake" type="checkbox"> PC wach halten, solange der Claimer läuft</label></div>
         <small>Der Bildschirm darf weiterhin ausgehen. Beim Deaktivieren gelten wieder deine normalen Windows-Energieeinstellungen.</small>
+        <div class="settings-buttons"><button class="btn btn-quiet" id="overlayToggle">Floating-Overlay öffnen / schließen</button></div>
+      </div>
+      <div class="settings-block">
+        <strong>Daten-Sicherheit</strong>
+        <small>Ein Backup enthält lokale Statistiken und Einstellungen, aber keine Twitch-Cookies oder Login-Sitzungen.</small>
+        <div class="settings-buttons"><button class="btn btn-quiet" id="backupData">Backup erstellen</button><button class="btn btn-quiet" id="restoreData">Backup wiederherstellen</button></div>
       </div>
     </div>
   </div>
@@ -3146,6 +3259,9 @@ const HTML = `<!DOCTYPE html>
   $('autoReload').onchange = () => ipcRenderer.send('setAutoReload', $('autoReload').checked);
   $('clearLog').onclick = () => ipcRenderer.send('clearLog');
   $('openData').onclick = () => ipcRenderer.send('openData');
+  $('overlayToggle').onclick = () => ipcRenderer.send('toggleOverlay');
+  $('backupData').onclick = () => ipcRenderer.send('backupData');
+  $('restoreData').onclick = () => ipcRenderer.send('restoreData');
   let giveawaySaveTimer = null;
   let giveawayEditVersion = 0;
   let giveawayDirty = false;
@@ -3327,6 +3443,8 @@ const HTML = `<!DOCTYPE html>
     $('automationFoot').textContent = (a.giveawayEnabled ? 'Giveaway-Überwachung aktiv' : 'Giveaway-Überwachung ausgeschaltet') +
       ' · ' + (a.inspectionQueueBusy ? 'Prüfwarteschlange arbeitet' : 'Prüfwarteschlange bereit') +
       ' · ' + sending;
+    const h=a.health||{};
+    $('automationHealth').textContent='Stream-Diagnose: '+fmt(h.live||0)+' LIVE · '+fmt(h.offline||0)+' offline · '+fmt(h.unknown||0)+' unklar · '+fmt(h.pointsReadable||0)+' Punkte lesbar · '+fmt(h.baselinesReady||0)+' Baselines gesichert';
   }
 
   function renderStatisticsPro(stats) {
@@ -3683,6 +3801,10 @@ app.whenReady().then(() => {
     saveData();
     shell.showItemInFolder(DATA_FILE);
   });
+  ipcMain.on('toggleOverlay', () => toggleFloatingOverlay());
+  ipcMain.on('closeOverlay', () => { if (overlayWin && !overlayWin.isDestroyed()) overlayWin.close(); });
+  ipcMain.on('backupData', () => { void backupDataToFile(); });
+  ipcMain.on('restoreData', () => { void restoreDataFromFile(); });
   ipcMain.on('copyText', (_e, text) => {
     try { clipboard.writeText(String(text || '')); } catch (error) { log('Text konnte nicht kopiert werden: ' + error.message); }
   });
@@ -3783,6 +3905,7 @@ app.on('before-quit', () => {
   quitting = true;
   if (giveawayAlertTimer) { clearTimeout(giveawayAlertTimer); giveawayAlertTimer = null; }
   if (performanceTimer) { clearInterval(performanceTimer); performanceTimer = null; }
+  if (overlayWin && !overlayWin.isDestroyed()) { try { overlayWin.close(); } catch {} overlayWin = null; }
   // Standby-Schutz sofort freigeben: Windows verwendet danach wieder die
   // normalen Energieeinstellungen des Nutzers.
   stopKeepAwake();
