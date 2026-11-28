@@ -89,6 +89,12 @@ DATA AND COMPATIBILITY
 - Stream list, settings and statistics are saved in the Electron userData
   folder as twitch-claimer-data.json.
 
+- After every bonus-chest click, the app reads the Twitch channel-points balance
+  immediately before the click and checks the new balance up to six times after
+  the chest disappears. The +50 claim/statistic is recorded only when Twitch
+  visibly confirms an increase of at least 50 points. If the balance cannot
+  confirm it, the log says so and no 50-point claim is added.
+
 OTHER BEHAVIOUR
 - Stream windows are kept minimized/in the taskbar after opening.
 - Account statistics and local watch-time estimates are separated.
