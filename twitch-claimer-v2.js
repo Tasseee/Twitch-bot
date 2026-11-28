@@ -171,7 +171,7 @@ function loadData() {
 }
 
 function saveData() {
-  if (!DATA_FILE) return;
+  if (!DATA_FILE) return false;
   try {
     // Stream-Einträge bleiben gespeichert, auch wenn ein Offline-Fenster geschlossen wurde.
     data.accounts = ACCOUNTS.map(a => ({ ...a }));
@@ -179,8 +179,10 @@ function saveData() {
     data.streams = [...streams.values()].map(s => ({ url: s.url, paused: !!s.paused, accountId: s.accountId }));
     fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
     fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2), 'utf8');
+    return true;
   } catch (e) {
     console.error('Speichern fehlgeschlagen:', e.message);
+    return false;
   }
 }
 
@@ -1196,11 +1198,12 @@ function setGiveawaySettings(input) {
     messageTemplate:template
   };
   for (const stream of streams.values()) startGiveawayChatMonitor(stream);
-  saveData();
+  const persisted = saveData();
   log(data.settings.giveaway.enabled
     ? 'Giveaway-Überwachung eingeschaltet. Teilnahme-Wörter: ' + (keywords.join(', ') || 'keine')
     : 'Giveaway-Überwachung ausgeschaltet.');
   sendState();
+  return persisted;
 }
 
 // ---------- Streams verwalten ----------
@@ -2033,7 +2036,10 @@ const HTML = `<!DOCTYPE html>
       <div class="giveaway-account"><strong>Account 2</strong><span>Wartet auf Giveaway</span></div>
     </div>
     <div id="giveawayHistory"></div>
-    <div class="giveaway-save-row"><button class="btn btn-primary" id="giveawaySave">Giveaway-Einstellungen speichern</button></div>
+    <div class="giveaway-save-row">
+      <span id="giveawaySaveStatus" aria-live="polite" style="align-self:center;margin-right:auto;color:#93a0bd;font-size:10px">Änderungen werden automatisch gespeichert</span>
+      <button class="btn btn-primary" id="giveawaySave">Jetzt speichern</button>
+    </div>
   </section>
 
   <section class="panel streams-panel">
@@ -2146,13 +2152,52 @@ const HTML = `<!DOCTYPE html>
   $('autoReload').onchange = () => ipcRenderer.send('setAutoReload', $('autoReload').checked);
   $('clearLog').onclick = () => ipcRenderer.send('clearLog');
   $('openData').onclick = () => ipcRenderer.send('openData');
-  $('giveawaySave').onclick = () => ipcRenderer.send('setGiveawaySettings', {
-    enabled:$('giveawayEnabled').checked,
-    keywords:$('giveawayKeywords').value,
-    minChatters:$('giveawayMinChatters').value,
-    accountUsernames:{ 'account-1':$('giveawayAccount1').value, 'account-2':$('giveawayAccount2').value },
-    minecraftIgn:$('giveawayIgn').value,
-    messageTemplate:$('giveawayMessageTemplate').value
+  let giveawaySaveTimer = null;
+  let giveawayEditVersion = 0;
+  let giveawayDirty = false;
+  function collectGiveawayForm() {
+    return {
+      enabled:$('giveawayEnabled').checked,
+      keywords:$('giveawayKeywords').value,
+      minChatters:$('giveawayMinChatters').value,
+      accountUsernames:{ 'account-1':$('giveawayAccount1').value, 'account-2':$('giveawayAccount2').value },
+      minecraftIgn:$('giveawayIgn').value,
+      messageTemplate:$('giveawayMessageTemplate').value
+    };
+  }
+  function saveGiveawayFormNow() {
+    clearTimeout(giveawaySaveTimer);
+    giveawaySaveTimer = null;
+    const version = giveawayEditVersion;
+    $('giveawaySaveStatus').textContent = 'Speichere…';
+    $('giveawaySaveStatus').style.color = '#fbbf24';
+    ipcRenderer.send('setGiveawaySettings', collectGiveawayForm(), version);
+  }
+  function scheduleGiveawaySave() {
+    giveawayDirty = true;
+    giveawayEditVersion++;
+    $('giveawaySaveStatus').textContent = 'Änderungen erkannt – speichere automatisch…';
+    $('giveawaySaveStatus').style.color = '#fbbf24';
+    clearTimeout(giveawaySaveTimer);
+    giveawaySaveTimer = setTimeout(saveGiveawayFormNow, 500);
+  }
+  for (const id of ['giveawayKeywords','giveawayMinChatters','giveawayAccount1','giveawayAccount2','giveawayIgn','giveawayMessageTemplate']) {
+    $(id).addEventListener('input', scheduleGiveawaySave);
+    $(id).addEventListener('change', scheduleGiveawaySave);
+  }
+  $('giveawayEnabled').addEventListener('change', scheduleGiveawaySave);
+  $('giveawaySave').onclick = saveGiveawayFormNow;
+  ipcRenderer.on('giveaway-settings-saved', (_e, result) => {
+    if (!result || result.version !== giveawayEditVersion) return;
+    if (result.ok) {
+      giveawayDirty = false;
+      $('giveawaySaveStatus').textContent = 'Gespeichert ✓';
+      $('giveawaySaveStatus').style.color = '#4ade80';
+    } else {
+      giveawayDirty = true;
+      $('giveawaySaveStatus').textContent = 'Speichern fehlgeschlagen – bitte Datenordner / Schreibrechte prüfen';
+      $('giveawaySaveStatus').style.color = '#fb7185';
+    }
   });
   const winQueue = [];
   function showNextWin() {
@@ -2185,14 +2230,16 @@ const HTML = `<!DOCTYPE html>
       const el = $(id);
       if (document.activeElement !== el) el.value = value == null ? '' : String(value);
     };
-    if (document.activeElement !== $('giveawayEnabled')) $('giveawayEnabled').checked = !!cfg.enabled;
-    setValue('giveawayKeywords', cfg.keywords || '15m, 100m, !join');
-    setValue('giveawayMinChatters', cfg.minChatters || 5);
     const names = cfg.accountUsernames || {};
-    setValue('giveawayAccount1', names['account-1'] || '');
-    setValue('giveawayAccount2', names['account-2'] || '');
-    setValue('giveawayIgn', cfg.minecraftIgn || 'GameLuchs');
-    setValue('giveawayMessageTemplate', cfg.messageTemplate || 'Ing :{ign} pay mir');
+    if (!giveawayDirty) {
+      $('giveawayEnabled').checked = !!cfg.enabled;
+      setValue('giveawayKeywords', cfg.keywords || '15m, 100m, !join');
+      setValue('giveawayMinChatters', cfg.minChatters || 5);
+      setValue('giveawayAccount1', names['account-1'] || '');
+      setValue('giveawayAccount2', names['account-2'] || '');
+      setValue('giveawayIgn', cfg.minecraftIgn || 'GameLuchs');
+      setValue('giveawayMessageTemplate', cfg.messageTemplate || 'Ing :{ign} pay mir');
+    }
     const rounds = giveaway && Array.isArray(giveaway.rounds) ? giveaway.rounds : [];
     const latest = rounds.find(r => r.status !== 'expired') || rounds[0];
     $('giveawayStatus').textContent = !cfg.enabled ? 'DEAKTIVIERT' : (latest && latest.status === 'won' ? 'GEWINN ERKANNT' : 'ÜBERWACHT');
@@ -2496,7 +2543,12 @@ app.whenReady().then(() => {
   ipcMain.on('copyText', (_e, text) => {
     try { clipboard.writeText(String(text || '')); } catch (error) { log('Text konnte nicht kopiert werden: ' + error.message); }
   });
-  ipcMain.on('setGiveawaySettings', (_e, settings) => setGiveawaySettings(settings));
+  ipcMain.on('setGiveawaySettings', (event, settings, version) => {
+    const ok = setGiveawaySettings(settings);
+    if (event.sender && !event.sender.isDestroyed()) {
+      event.sender.send('giveaway-settings-saved', { ok:!!ok, version });
+    }
+  });
   ipcMain.on('login', (_e, accountId) => openLoginWindow(accountId));
   ipcMain.on('setActiveAccount', (_e, accountId) => {
     if (!ACCOUNTS.some(a => a.id === accountId)) return;
