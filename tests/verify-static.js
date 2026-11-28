@@ -82,7 +82,7 @@ check('Chromium error pages are recognized even when they contain browser error 
 
 check('Renderer crashes trigger bounded stream-window recovery', () => {
   assert.match(source, /on\('render-process-gone'/);
-  assert.match(source, /handleStreamPageProblem\(s, 'renderer-gone'[\s\S]{0,80}true\)/);
+  assert.ok(source.includes("handleStreamPageProblem(s, 'renderer-gone', 'Streamfenster-Renderer abgestürzt (' + reason + ')', true)"));
   assert.match(source, /typeof wc\.getURL === 'function' \? wc\.getURL\(\)/);
   assert.match(source, /wc\.loadURL\(s\.url\)/);
 });
@@ -96,8 +96,8 @@ check('Concurrent saves use unique temporary files and avoid stale shutdown writ
 check('Blank Twitch pages are detected by the embedded health probe', () => {
   const script = extractLiteral('STREAM_PAGE_HEALTH_JS');
   assert.match(script, /document\.readyState === 'complete'/);
-  assert.match(script, /bodyText\.length >= 12/);
-  assert.match(script, /elementCount <= 6/);
+  assert.match(script, /mainText\.length >= 24/);
+  assert.match(script, /isBrowserError/);
   assert.match(script, /video\.error/);
   assert.match(script, /Number\(video\.networkState\) === 3/);
 });
