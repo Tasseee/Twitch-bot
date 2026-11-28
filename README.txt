@@ -113,6 +113,9 @@ REAL TWITCH POINTS VERIFICATION
 - A suspiciously large balance jump (for example, 0 → 1,300 during a short
   check) is treated as a corrected starting balance, not as newly earned points.
   The new baseline is saved for the running session and the jump is not credited.
+- On startup, clearly implausible old balance-jump records from previous versions
+  are marked unverified and excluded from totals/rankings. The history entries
+  remain in the data file for transparency; unrelated history is not deleted.
 - Smaller confirmed increases are logged as observed balance changes. Redemptions
   that lower the balance are not counted as points earned.
 - Old unverified estimates in the previous watch/streak/claim history are
