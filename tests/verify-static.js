@@ -180,13 +180,10 @@ check('Legacy chat API credentials are not loaded into application state', () =>
   assert.match(source, /delete data\.settings\.twitchApiClientId/);
 });
 
-check('Five title clicks unlock a playable 30-second star-catching mini-game', () => {
+check('Five title clicks unlock the hidden Nebula Drift game', () => {
   assert.match(source, /id="secretGameTrigger"/);
   assert.match(source, /secretTitleClicks >= 5/);
-  assert.match(source, /MINI_GAME_DURATION_MS = 30000/);
-  assert.ok(source.includes('miniGameScore += 1;'));
-  assert.ok(source.includes('function finishMiniGame()'));
-  assert.ok(source.includes('function closeMiniGame()'));
+  assert.match(source, /function openMiniGame\(\)/);
   assert.match(source, /id="miniGameOverlay"/);
 });
 
@@ -198,6 +195,7 @@ check('Nebula Drift includes a full canvas arcade game with waves, hazards, pick
   assert.match(source, /spawnMiniGameObject\('shield'\)/);
   assert.match(source, /miniGameState\.lives-=1/);
   assert.match(source, /miniGameState\.combo\+=1/);
+  assert.match(source, /const isNewRecord=miniGameState\.score>miniGameBestScore/);
 });
 
 check('Nebula Drift supports keyboard, touch controls, pause and clean close', () => {
