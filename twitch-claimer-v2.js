@@ -23,6 +23,7 @@ const WATCH_STREAK_MIN_SESSION_MS = 10 * 60 * 1000; // Mindest-Watchzeit je beob
 const WATCH_STREAK_MIN_GAP_MS = 30 * 60 * 1000; // Mindestabstand zwischen beobachteten Streams
 const MAX_AUTO_BALANCE_DELTA = 300; // Sprünge ab 300 Punkten gelten als unklare Baseline und werden nie automatisch gutgeschrieben.
 const CHANNEL_POINTS_BASELINE_WARMUP_MS = 30 * 1000; // Twitch-Balance erst nach 30 Sekunden Lade-/Hydrationszeit als Ausgangsstand akzeptieren.
+const CHANNEL_POINTS_BASELINE_SETTLE_MS = 10 * 60 * 1000; // Erste 10 Minuten nach der allerersten Baseline: verzögerte Kontostand-Hydration nicht als Verdienst zählen.
 // ===========================
 
 // Jeder Account bekommt eine eigene persistente Electron-Session (eigene Twitch-Cookies).
@@ -411,8 +412,12 @@ function getWatchState(s) {
 function persistChannelPointsBaseline(s, points) {
   if (!s || !Number.isInteger(points) || points < 0) return;
   const state = getWatchState(s);
+  const now = Date.now();
+  if (!Number.isFinite(state.pointsBaselineCapturedAt)) {
+    state.pointsBaselineCapturedAt = now;
+  }
   state.lastObservedChannelPoints = points;
-  state.lastObservedChannelPointsAt = Date.now();
+  state.lastObservedChannelPointsAt = now;
 }
 
 function startWatchSession(s) {
@@ -1107,8 +1112,13 @@ async function ensureChannelPointsBaseline(s) {
   // wiederherstellen. So beginnt ein späterer Programmstart nicht erneut bei 0.
   const savedBalance = getWatchState(s).lastObservedChannelPoints;
   if (Number.isInteger(savedBalance) && savedBalance >= 0) {
+    const savedState = getWatchState(s);
     s.lastObservedChannelPoints = savedBalance;
-    s.lastObservedChannelPointsAt = Number(getWatchState(s).lastObservedChannelPointsAt) || null;
+    s.lastObservedChannelPointsAt = Number(savedState.lastObservedChannelPointsAt) || null;
+    if (!Number.isFinite(savedState.pointsBaselineCapturedAt)) {
+      savedState.pointsBaselineCapturedAt = Number(savedState.lastObservedChannelPointsAt) || Date.now();
+      saveData();
+    }
     s.pointsBaselineReady = true;
     return savedBalance;
   }
@@ -1173,6 +1183,15 @@ function syncObservedChannelBalance(s, current, source, minutes = 5) {
       sendState();
       return 0;
     }
+    const baselineCapturedAt = Number(getWatchState(s).pointsBaselineCapturedAt) || Date.now();
+    if (Date.now() - baselineCapturedAt < CHANNEL_POINTS_BASELINE_SETTLE_MS) {
+      log(channel + ': Kontostand-Änderung während der ersten 10 Minuten der Baseline-Einlesephase (' +
+        previous.toLocaleString('de-DE') + ' → ' + current.toLocaleString('de-DE') +
+        ') als neuer Ausgangsstand übernommen, nicht als Verdienst gezählt.');
+      saveData();
+      sendState();
+      return 0;
+    }
     data.watchHistory.push({
       t:Date.now(), accountId:s.accountId, ch:channel.toLowerCase(),
       p:delta, minutes:Number(minutes) || 0, verified:true, source,
@@ -1187,6 +1206,7 @@ function syncObservedChannelBalance(s, current, source, minutes = 5) {
   } else if (delta < 0) {
     s.lastObservedChannelPoints = current;
     s.lastObservedChannelPointsAt = Date.now();
+    persistChannelPointsBaseline(s, current);
     log(channel + ': Twitch-Kontostand ist um ' + Math.abs(delta).toLocaleString('de-DE') +
       ' gesunken. Der Rückgang wird nicht als Verdienst gezählt.');
     sendState();
