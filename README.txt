@@ -57,7 +57,7 @@ SETTINGS
 - Sign in to Account 1 and Account 2 separately.
 - Enable or disable automatic page reload and choose 15, 20, 30, or 60 minutes.
   Only confirmed OFFLINE pages are reloaded; LIVE pages are skipped.
-- Choose the bonus-check interval: 5, 10, or 15 seconds.
+- Choose the bonus-check interval: 10, 15, or 30 seconds.
 - Choose whether the PC should be kept awake while the Claimer is running.
 
 FIRST START
@@ -97,9 +97,10 @@ DATA AND COMPATIBILITY
   confirm it, the log says so and no 50-point claim is added.
 
 REAL TWITCH POINTS VERIFICATION
-- When a stream opens, the app waits for Twitch's points display and establishes
-  the starting balance only after three matching readings. The existing balance
-  is a baseline and is never counted as newly earned points.
+- When a stream opens, the app waits at least 30 seconds for Twitch's page to
+  finish loading/hydrating, then establishes the starting balance only after
+  four matching readings. The existing balance is a baseline and is never
+  counted as newly earned points.
 - The confirmed baseline is kept across later LIVE sessions; it is not reset
   whenever the channel goes LIVE again.
 - Before clicking a bonus chest, the app confirms that the chest is visible and
@@ -110,10 +111,11 @@ REAL TWITCH POINTS VERIFICATION
   50 or more.
 - After each five minutes of locally observed LIVE time, the app checks the real
   Twitch balance and requires repeated readings to confirm any change.
-- A suspiciously large balance jump (for example, 0 → 1,300 during a short
-  check) is treated as a corrected starting balance, not as newly earned points.
-  The new baseline is saved for the running session and the jump is not credited.
-- On startup, clearly implausible old balance-jump records from previous versions
+- A single balance increase above 300 points is never credited automatically,
+  regardless of how long the local watch timer has been running. It is treated
+  as a corrected starting balance instead. This deliberately favors avoiding
+  false gains over recording a very large delayed balance update.
+- On startup, old balance-jump records above 300 points from previous versions
   are marked unverified and excluded from totals/rankings. The history entries
   remain in the data file for transparency; unrelated history is not deleted.
 - Smaller confirmed increases are logged as observed balance changes. Redemptions
