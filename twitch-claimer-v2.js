@@ -1703,7 +1703,9 @@ function twitchApiPublicStatus() {
       connected:!!(saved && saved.accessTokenEncrypted && saved.refreshTokenEncrypted),
       login:String(saved && saved.login || ''),
       userId:String(saved && saved.userId || ''),
-      eventSubReady:!!(eventSubClients.get(account.id) && eventSubClients.get(account.id).ready)
+      eventSubReady:!!(eventSubClients.get(account.id) && eventSubClients.get(account.id).ready),
+    subscribedChannels:eventSubClients.get(account.id) ? eventSubClients.get(account.id).subscriptions.size : 0,
+    subscriptionErrors:eventSubClients.get(account.id) ? eventSubClients.get(account.id).subscriptionErrors.size : 0
     };
   }
   return result;
@@ -1828,23 +1830,27 @@ async function getValidTwitchApiAuth(accountId) {
   let accessToken;
   try {
     accessToken = decryptTwitchSecret(saved.accessTokenEncrypted);
-    const validated = await validateTwitchOAuthToken(accessToken);
-    if (validated.client_id !== clientId || String(validated.user_id) !== String(saved.userId)) {
-      throw new Error('Twitch-Token gehört nicht mehr zum gespeicherten Account.');
-    }
-    const scopes = Array.isArray(validated.scopes) ? validated.scopes : [];
-    if (!TWITCH_CHAT_REQUIRED_SCOPES.every(scope => scopes.includes(scope))) {
-      throw new Error('Dem Twitch-Login fehlt user:read:chat oder user:write:chat.');
-    }
-    if (Number(validated.expires_in) > 180) {
-      return {accessToken,userId:String(saved.userId),login:String(saved.login),clientId};
-    }
-  } catch (validationError) {
-    // Abgelaufene/widerrufene Access-Tokens werden einmal über das verschlüsselte
-    // Refresh-Token erneuert. Ein falscher Account oder fehlende Scopes bleiben Fehler.
-    if (/gehört nicht mehr|fehlt user:read:chat|gespeicherten Account/.test(String(validationError.message || ''))) {
-      throw validationError;
-    }
+  } catch (error) {
+    throw new Error('Gespeichertes Twitch-Token kann nicht entschlüsselt werden: ' + String(error.message || error));
+  }
+  let validated;
+  try {
+    validated = await validateTwitchOAuthToken(accessToken);
+  } catch (error) {
+    // Nur ein abgelehntes/abgelaufenes Token wird erneuert. Netzwerkfehler,
+    // Rate-Limits und Serverfehler sollen nicht unnötig das Refresh-Token rotieren.
+    if (!/Twitch API \(401\)/.test(String(error && error.message || error))) throw error;
+    return refreshTwitchApiCredentials(accountId, saved);
+  }
+  if (validated.client_id !== clientId || String(validated.user_id) !== String(saved.userId)) {
+    throw new Error('Twitch-Token gehört nicht mehr zum gespeicherten Account. Bitte Account erneut verbinden.');
+  }
+  const scopes = Array.isArray(validated.scopes) ? validated.scopes : [];
+  if (!TWITCH_CHAT_REQUIRED_SCOPES.every(scope => scopes.includes(scope))) {
+    throw new Error('Dem Twitch-Login fehlt user:read:chat oder user:write:chat. Bitte Account erneut verbinden.');
+  }
+  if (Number(validated.expires_in) > 180) {
+    return {accessToken,userId:String(saved.userId),login:String(saved.login),clientId};
   }
   return refreshTwitchApiCredentials(accountId, saved);
 }
@@ -2067,9 +2073,16 @@ async function startEventSubSocket(accountId, reconnectUrl = null, inheritedSubs
     subscriptionErrors:new Map(),
     previousClient:reconnectUrl ? previousClient : null,
     keepaliveTimer:null,
+    welcomeTimer:null,
     reconnecting:!!reconnectUrl
   };
   eventSubClients.set(accountId, client);
+  client.welcomeTimer = setTimeout(() => {
+    if (eventSubClients.get(accountId) === client && !client.ready) {
+      log('Twitch EventSub für ' + accountName(accountId) + ' hat keine Welcome-Nachricht erhalten. Verbindung wird erneuert.');
+      try { socket.close(); } catch {}
+    }
+  }, 15000);
   socket.addEventListener('message', event => {
     void (async () => {
       let packet;
@@ -2079,6 +2092,7 @@ async function startEventSubSocket(accountId, reconnectUrl = null, inheritedSubs
       const payload = packet && packet.payload || {};
       armEventSubKeepalive(client, payload.session && payload.session.keepalive_timeout_seconds || client.keepaliveSeconds || 10);
       if (metadata.message_type === 'session_welcome') {
+        if (client.welcomeTimer) { clearTimeout(client.welcomeTimer); client.welcomeTimer = null; }
         client.ready = true;
         client.sessionId = payload.session && payload.session.id || null;
         client.keepaliveSeconds = Number(payload.session && payload.session.keepalive_timeout_seconds) || 10;
@@ -2143,6 +2157,7 @@ async function startEventSubSocket(accountId, reconnectUrl = null, inheritedSubs
   });
   socket.addEventListener('close', () => {
     if (client.keepaliveTimer) { clearTimeout(client.keepaliveTimer); client.keepaliveTimer = null; }
+    if (client.welcomeTimer) { clearTimeout(client.welcomeTimer); client.welcomeTimer = null; }
     client.ready = false;
     if (eventSubClients.get(accountId) !== client) return;
     if (client.previousClient && client.previousClient.socket && client.previousClient.socket.readyState === 1) {
@@ -3915,12 +3930,15 @@ const HTML = `<!DOCTYPE html>
       const value = statuses[id] || {};
       const target = $(id === 'account-1' ? 'twitchApiStatus1' : 'twitchApiStatus2');
       target.textContent = value.connected
-        ? ('Verbunden als @' + (value.login || 'unbekannt') + (value.eventSubReady ? ' · EventSub aktiv' : ' · EventSub verbindet / DOM-Fallback'))
+        ? ('Verbunden als @' + (value.login || 'unbekannt') + (value.eventSubReady
+          ? ' · EventSub: ' + (Number(value.subscribedChannels) || 0) + ' Kanal/Kanäle'
+          : ' · EventSub verbindet / DOM-Fallback'))
         : 'Nicht verbunden';
       $(id === 'account-1' ? 'twitchApiDisconnect1' : 'twitchApiDisconnect2').disabled = !value.connected;
     }
+    const failedSubscriptions = Object.values(statuses).reduce((sum,value)=>sum+(Number(value && value.subscriptionErrors)||0),0);
     $('twitchApiHelp').textContent = Object.values(statuses).some(value => value && value.connected)
-      ? 'Verbundene Accounts senden Teilnahmen über die offizielle Twitch API. Chat-Echo wird weiterhin geprüft; EventSub liest Nachrichten, wenn die Verbindung verfügbar ist.'
+      ? ('Verbundene Accounts senden Teilnahmen über die offizielle Twitch API. Chat-Echo wird weiterhin geprüft; EventSub liest Nachrichten, wenn die Verbindung verfügbar ist.' + (failedSubscriptions ? ' Für ' + failedSubscriptions + ' Kanal(e) ist die Chat-Verbindung auf den Twitch-Fenster-Fallback zurückgefallen.' : ''))
       : 'Ohne API-Login bleibt der bisherige Chat-Weg über das geöffnete Twitch-Fenster aktiv.';
   }
 
@@ -4571,6 +4589,7 @@ app.on('before-quit', () => {
   eventSubReconnectTimers.clear();
   for (const client of eventSubClients.values()) {
     if (client.keepaliveTimer) clearTimeout(client.keepaliveTimer);
+    if (client.welcomeTimer) clearTimeout(client.welcomeTimer);
     try { client.socket.close(); } catch {}
   }
   eventSubClients.clear();
