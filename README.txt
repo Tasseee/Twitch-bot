@@ -279,6 +279,9 @@ VERSION 1.8.1 – PERFORMANCE, DIAGNOSTICS & BACKUP
   and secured point baselines in the Automation Center.
 - Each account/channel line now displays whether its channel-points baseline
   has been captured, and the stored baseline can be inspected in its tooltip.
+- A per-account Baseline button lets the user manually capture a stable visible
+  Twitch balance as the new comparison value. It restarts the 10-minute settling
+  phase and does not credit the balance as earnings.
 - Giveaway statistics show attempted entries, chat-echo confirmations and
   detected wins separately for Account 1 and Account 2.
 - A small always-on-top Floating Overlay can be opened from Settings. It shows
