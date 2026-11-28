@@ -293,7 +293,7 @@ VERSION 1.8.1 – PERFORMANCE, DIAGNOSTICS & BACKUP
   automatically backs up the current data file, and restarts the app. Backups
   include local history and settings. Twitch cookies and browser login sessions
   are not exported.
-- The current 1.9.3 work is on branch giveaway-dashboard-1-7-0 and is proposed
+- The current 1.9.4 work is on branch giveaway-dashboard-1-7-0 and is proposed
   in PR #1; it has not been merged into main.
 
 VERSION 1.9.1 – BROWSER-ONLY GIVEAWAY CHAT
@@ -348,6 +348,18 @@ VERSION 1.9.2 – WHITE/BLANK STREAM RECOVERY
 - After the page becomes healthy again, status checks, Watchtime and point
   reading resume. Existing point-baseline protections remain unchanged.
 - Static checks cover the blank-page probe, tracking pause and recovery limit.
+
+VERSION 1.9.4 – MINI-GAME EASTER EGG
+---------------------------------------
+
+- Five quick clicks on the "Twitch Claimer" dashboard title open the hidden
+  Nebula Star Catch mini-game.
+- Catch as many moving stars as possible in 30 seconds. The current app session
+  keeps a personal record, and the game can be closed at any time.
+- The mini-game runs only in the dashboard renderer. It does not open Twitch
+  pages, send chat messages, change account sessions, or write to claimer data.
+- Static smoke tests check the five-click trigger, timer, score handling and
+  close behavior.
 
 VERSION 1.9.3 – RECOVERY, BACKUP SAFETY & DIAGNOSTICS
 --------------------------------------------------------
