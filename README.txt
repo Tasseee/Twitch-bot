@@ -1,4 +1,4 @@
-TWITCH CLAIMER 1.9.1 - SMART AUTOMATION + BROWSER CHAT
+TWITCH CLAIMER 1.9.2 - SMART AUTOMATION + BROWSER CHAT
 ==================================================
 
 WHAT CHANGED IN 1.7.0
@@ -293,7 +293,7 @@ VERSION 1.8.1 – PERFORMANCE, DIAGNOSTICS & BACKUP
   automatically backs up the current data file, and restarts the app. Backups
   include local history and settings. Twitch cookies and browser login sessions
   are not exported.
-- The current 1.9.1 work is on branch giveaway-dashboard-1-7-0 and is proposed
+- The current 1.9.2 work is on branch giveaway-dashboard-1-7-0 and is proposed
   in PR #1; it has not been merged into main.
 
 VERSION 1.9.1 – BROWSER-ONLY GIVEAWAY CHAT
@@ -334,10 +334,26 @@ STATIC SMOKE TESTS
   reading/sending uses the Twitch browser DOM rather than an external chat API.
 - Static checks do not replace a live Twitch login and chat test.
 
-TEST STATUS FOR 1.9.1
+VERSION 1.9.2 – WHITE/BLANK STREAM RECOVERY
+--------------------------------------------
+
+- Stream windows are checked for a completely empty Twitch page or a Chromium
+  error page. A normal loading phase or an ordinary Twitch offline page is not
+  treated as a blank stream.
+- An explicit Twitch player network/playback error also pauses local Watchtime
+  and bonus-point checks instead of continuing to count a broken player as LIVE.
+- When a blank/error state is seen repeatedly, the matching Twitch window is
+  automatically reloaded. Recovery attempts are limited to three per 30 minutes
+  per stream, with a cooldown, to avoid endless reload loops.
+- After the page becomes healthy again, status checks, Watchtime and point
+  reading resume. Existing point-baseline protections remain unchanged.
+- Static checks cover the blank-page probe, tracking pause and recovery limit.
+
+TEST STATUS FOR 1.9.2
 ---------------------
-- The static test script is included in the repository. Run it locally with
-  Node.js to verify the current source files.
-- No real Windows/Electron/Twitch login session or live chat send was run in
-  this environment.
+- The static test script is included in the repository. The main source, embedded
+  Twitch scripts and static assertions have been checked for this update; run
+  `node tests/verify-static.js` locally for the complete Node.js test output.
+- No real Windows/Electron/Twitch login session, white-player recovery, or live
+  chat send was run in this environment.
 - No actual Windows CPU/RAM benchmark was performed.
