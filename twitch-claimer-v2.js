@@ -860,6 +860,9 @@ function sendStateNow() {
       paused: !!stream.paused,
       hasWindow: hasStreamWindow(stream),
       liveStatus: stream.liveStatus || 'checking',
+      pageHealthPending:!!stream.pageHealthPending,
+      pageProblemActive:!!stream.pageProblemActive,
+      pageProblemKind:stream.pageProblemKind || null,
       liveCheckedAt: stream.liveCheckedAt || null,
       channelPoints: Number.isInteger(stream.channelPoints) ? stream.channelPoints : null,
       channelPointsCheckedAt: stream.channelPointsCheckedAt || null,
@@ -1045,14 +1048,15 @@ const STREAM_PAGE_HEALTH_JS = `(function(){
   const isAd = adMarkers || adText;
   const playerNetworkError = /(netzwerkfehler|network error|wiedergabefehler|playback error)/i.test(playerText);
   const mediaError = !!(video && (video.error || Number(video.networkState) === 3));
-  const playerError = !isAd && hasLiveHeader && (playerNetworkError || mediaError);
+  const playerMissing = !!(hasLiveHeader && !video);
+  const playerError = !isAd && hasLiveHeader && (playerNetworkError || mediaError || playerMissing);
   const blank = document.readyState === 'complete' &&
     (isBrowserError || (isTwitch && !hasTwitchContent));
   return {
     ready:document.readyState === 'complete',
     blank,
     playerError,
-    playerErrorReason:playerError ? 'Twitch-LIVE-Seite meldet einen HTML5-Video-/Netzwerkfehler' : '',
+    playerErrorReason:playerError ? (playerMissing ? 'Twitch-LIVE-Seite hat kein Video-Element' : 'Twitch-LIVE-Seite meldet einen HTML5-Video-/Netzwerkfehler') : '',
     bodyTextLength:bodyText.length,
     mainTextLength:mainText.length,
     href:url.slice(0, 300)
@@ -1337,11 +1341,15 @@ async function checkLiveStatus(s) {
   s.statusBusy = true;
   try {
     const health = await wc.executeJavaScript(STREAM_PAGE_HEALTH_JS);
-    if (health && health.blank) {
+    if (!health || typeof health !== 'object') {
+      handleStreamPageProblem(s, 'health-check-failed', 'Twitch-Seitenprüfung lieferte keinen gültigen Status');
+      return;
+    }
+    if (health.blank) {
       handleStreamPageProblem(s, 'blank', 'komplett leere oder weiße Streamseite erkannt');
       return;
     }
-    if (health && health.playerError) {
+    if (health.playerError) {
       handleStreamPageProblem(s, 'player-error', health.playerErrorReason || 'HTML5-Playerfehler erkannt');
       return;
     }
@@ -1429,7 +1437,10 @@ async function checkLiveStatus(s) {
     s.watchLastTickAt = s.liveStatus === 'live' ? Date.now() : null;
     if (s.liveStatus === 'live' && showOnlyLiveWindows && hasStreamWindow(s) && !win.isVisible()) minimizeStreamToTaskbar(win);
     sendState();
-  } catch {
+  } catch (error) {
+    // Ein fehlgeschlagener Seitentest darf eine zuletzt LIVE erkannte, inzwischen
+    // weiße/abgestürzte Seite nicht weiter Watchtime zählen lassen.
+    handleStreamPageProblem(s, 'health-check-failed', 'Twitch-Seitenprüfung fehlgeschlagen: ' + String(error && error.message || error));
     // Bei Navigation, Ladeproblemen oder Twitch-Änderungen nicht fälschlich OFFLINE melden.
     s.offlineConfirmations = 0;
     s.offlineSinceAt = null;
@@ -2355,6 +2366,7 @@ function createStreamWindow(s, show = false, minimizeOnReady = true) {
     if (s.win === win) {
       s.pageHealthPending = true;
       s.watchLastTickAt = null;
+      sendState();
     }
   });
   win.webContents.on('did-fail-load', (_e, code, desc) => {
@@ -3896,7 +3908,9 @@ const HTML = `<!DOCTYPE html>
         const accountLabel = document.createElement('span'); accountLabel.className = 'account-label'; accountLabel.textContent = account.name;
         const status = document.createElement('span');
         const statusKey = ['live', 'offline', 'checking', 'unknown'].includes(a.liveStatus) ? a.liveStatus : 'unknown';
-        status.className = 'live-status ' + statusKey; status.textContent = statusLabels[statusKey] || 'STATUS UNKLAR';
+        status.className = 'live-status ' + (a.pageProblemActive ? 'unknown' : statusKey);
+        status.textContent = a.pageProblemActive ? 'PLAYER-FEHLER' : (a.pageHealthPending ? 'LÄDT…' : (statusLabels[statusKey] || 'STATUS UNKLAR'));
+        status.title = a.pageProblemActive ? 'Watchtime und Punkte sind pausiert. Twitch-Fenster wird automatisch wiederhergestellt.' : '';
         const balance = Number.isInteger(a.channelPoints)
           ? fmt(a.channelPoints) + ' Kanalpunkte'
           : (a.channelPointsStatus === 'unavailable' ? 'Kanalpunkte nicht erkannt' : 'Kanalpunkte werden gelesen…');
