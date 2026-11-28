@@ -984,10 +984,11 @@ async function tick(s) {
       await sleep(1200);
       if (!hasStreamWindow(s)) return;
       const stillThere = await s.win.webContents.executeJavaScript(EXISTS_JS);
-      if (!stillThere) {
-        await verifyBonusPointsIncrease(s, pointsBefore);
-      } else {
-        log('Klick bei ' + name + ' ohne Wirkung (Button noch da), neuer Versuch folgt');
+      const pointsVerified = await verifyBonusPointsIncrease(s, pointsBefore);
+      if (stillThere && !pointsVerified) {
+        log('Klick bei ' + name + ': Bonus-Button wird weiterhin angezeigt und die Erhöhung um 50 Punkte wurde nicht bestätigt. Neuer Versuch folgt.');
+      } else if (stillThere && pointsVerified) {
+        log(name + ': +50 Punkte wurden trotz noch sichtbarem Bonus-Button im Punktestand bestätigt.');
       }
     }
   } catch { /* Seite lädt noch */ }
