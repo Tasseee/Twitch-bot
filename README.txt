@@ -1,4 +1,4 @@
-TWITCH CLAIMER 1.7.0 - NEBULA DASHBOARD
+TWITCH CLAIMER 1.8.0 - SMART AUTOMATION
 ==================================================
 
 WHAT CHANGED IN 1.7.0
