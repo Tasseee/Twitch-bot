@@ -602,6 +602,34 @@ function persistChannelPointsBaseline(s, points) {
   state.lastObservedChannelPointsAt = now;
 }
 
+async function setManualChannelPointsBaseline(streamId) {
+  const stream=streams.get(streamId);
+  if(!stream||!hasStreamWindow(stream)) {
+    log('Baseline konnte nicht gesetzt werden: Für diesen Account ist kein Twitch-Fenster geöffnet.');
+    return;
+  }
+  if(stream.pointsBaselineManualBusy)return;
+  stream.pointsBaselineManualBusy=true;
+  try {
+    const value=await readStableChannelPointsValue(stream,{samples:7,consecutive:3,delayMs:900});
+    if(!Number.isInteger(value)) {
+      log(nameFromUrl(stream.url)+': manueller Baseline-Abgleich fehlgeschlagen; Twitch-Punktestand war nicht stabil lesbar.');
+      return;
+    }
+    stream.lastObservedChannelPoints=value;
+    stream.lastObservedChannelPointsAt=Date.now();
+    stream.pointsBaselineReady=true;
+    const state=getWatchState(stream);
+    state.pointsBaselineCapturedAt=Date.now();
+    persistChannelPointsBaseline(stream,value);
+    saveData();
+    log(nameFromUrl(stream.url)+' ('+accountName(stream.accountId)+'): manueller Ausgangsstand von '+value.toLocaleString('de-DE')+' Kanalpunkten gespeichert. Die 10-Minuten-Einlesephase beginnt neu.');
+    sendState();
+  } finally {
+    stream.pointsBaselineManualBusy=false;
+  }
+}
+
 function startWatchSession(s) {
   const state = getWatchState(s);
   const now = Date.now();
@@ -3687,7 +3715,9 @@ const HTML = `<!DOCTYPE html>
         const details = document.createElement('span'); details.className = 'account-details';
         const baselineLabel = a.pointsBaselineReady ? 'Baseline gesichert' : 'Baseline wird erfasst';
         details.textContent = balance + '   ·   Sitzung ' + fmt(a.sessionPoints || 0) + ' Punkte · ' + baselineLabel;
-        line.append(accountLabel, status, details);
+        const baselineButton = btn('Baseline', 'btn-quiet', () => ipcRenderer.send('setBaseline', a.id));
+        baselineButton.title = 'Stabilen aktuellen Twitch-Punktestand als neuen Ausgangswert übernehmen';
+        line.append(accountLabel, status, details, baselineButton);
         line.title = 'Getrennte Twitch-Session. Letzter Kanalpunktestand: ' +
           (a.channelPointsCheckedAt ? new Date(a.channelPointsCheckedAt).toLocaleString('de-DE') : 'noch nicht gelesen') +
           '. Baseline: ' + (a.pointsBaselineReady ? fmt(a.baselinePoints || 0) + ' Punkte, gesichert' : 'wird noch erfasst') +
@@ -3863,6 +3893,7 @@ app.whenReady().then(() => {
     }, 12000);
   });
   ipcMain.on('login', (_e, accountId) => openLoginWindow(accountId));
+  ipcMain.on('setBaseline', (_e, streamId) => { void setManualChannelPointsBaseline(streamId); });
   ipcMain.on('setActiveAccount', (_e, accountId) => {
     if (!ACCOUNTS.some(a => a.id === accountId)) return;
     selectedAccountId = accountId;
