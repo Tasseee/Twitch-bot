@@ -180,32 +180,40 @@ check('Legacy chat API credentials are not loaded into application state', () =>
   assert.match(source, /delete data\.settings\.twitchApiClientId/);
 });
 
-check('Five title clicks unlock the hidden Nebula Drift game', () => {
+check('Five title clicks unlock the hidden Neon Breaker game', () => {
   assert.match(source, /id="secretGameTrigger"/);
-  assert.match(source, /secretTitleClicks >= 5/);
+  assert.match(source, /secretTitleClicks>=5/);
   assert.match(source, /function openMiniGame\(\)/);
   assert.match(source, /id="miniGameOverlay"/);
 });
 
-check('Nebula Drift includes a full canvas arcade game with waves, hazards, pickups and lives', () => {
-  assert.match(source, /id="miniGameCanvas"/);
-  assert.match(source, /MINI_GAME_DURATION_MS = 60000/);
-  assert.match(source, /state\.wave=Math\.min\(4,1\+Math\.floor\(state\.elapsed\/15\)\)/);
-  assert.match(source, /spawnMiniGameObject\('meteor'\)/);
-  assert.match(source, /spawnMiniGameObject\('shield'\)/);
-  assert.match(source, /miniGameState\.lives-=1/);
-  assert.match(source, /miniGameState\.combo\+=1/);
-  assert.match(source, /const isNewRecord=miniGameState\.score>miniGameBestScore/);
+check('Neon Breaker implements brick rows, multi-hit blocks and level progression', () => {
+  assert.match(source, /function makeMiniGameBricks\(level\)/);
+  assert.match(source, /maxHp,maxHp/);
+  assert.match(source, /function breakMiniGameBrick\(brick\)/);
+  assert.match(source, /state\.level\+=1/);
+  assert.match(source, /state\.score\+=10\*Math\.min\(6,state\.combo\)/);
+  assert.match(source, /state\.score\+=100\+state\.level\*25/);
 });
 
-check('Nebula Drift supports keyboard, touch controls, pause and clean close', () => {
-  assert.match(source, /ArrowUp:'up',KeyW:'up'/);
+check('Neon Breaker includes paddle physics, ball collision and power-ups', () => {
+  assert.match(source, /function launchMiniGameBall\(\)/);
+  assert.match(source, /function updateMiniGame\(delta\)/);
+  assert.match(source, /function applyMiniGameDrop\(drop\)/);
+  for (const power of ['wide','multi','slow','life']) assert.ok(source.includes("'"+power+"'"));
+  assert.match(source, /ball\.vx=Math\.sin\(angle\)\*speedNow/);
+  assert.match(source, /miniGameState\.lives-=1/);
+});
+
+check('Neon Breaker supports mouse, touch, keyboard, pause and clean close', () => {
+  assert.match(source, /pointermove/);
   assert.match(source, /pointerdown/);
+  assert.match(source, /ArrowLeft:'left',KeyA:'left'/);
+  assert.match(source, /event\.code==='Space'/);
   assert.match(source, /function toggleMiniGamePause\(\)/);
   assert.match(source, /function closeMiniGame\(\)/);
   assert.match(source, /cancelAnimationFrame\(miniGameFrame\)/);
-  assert.match(source, /id="miniGamePauseButton"/);
 });
 
-console.log('PASS: ' + checks.length + ' static checks');
+  console.log('PASS: ' + checks.length + ' static checks');
 for (const name of checks) console.log('  ✓ ' + name);
