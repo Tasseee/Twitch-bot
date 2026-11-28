@@ -4645,8 +4645,10 @@ app.whenReady().then(() => {
   saveData();
   startAutoReloadTimer();
   startOfflineRetryTimer();
-  eventSubSyncTimer = setInterval(() => { void syncEventSubSubscriptions(); }, 30000);
-  if (data.settings.giveaway && data.settings.giveaway.enabled) void syncEventSubSubscriptions();
+  if (data.settings.giveaway && data.settings.giveaway.enabled) {
+    eventSubSyncTimer = setInterval(() => { void syncEventSubSubscriptions(); }, 30000);
+    void syncEventSubSubscriptions();
+  }
   log('Programm gestartet, ' + streams.size + ' Stream(s) wiederhergestellt. Offline-Schutz: 5 eindeutige Bestätigungen über mindestens 2 Minuten erforderlich.');
   if (data.settings.keepAwake === false) {
     log('PC-Wachhalten ist in den Einstellungen ausgeschaltet.');
