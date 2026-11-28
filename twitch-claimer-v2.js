@@ -1973,7 +1973,9 @@ async function connectTwitchApiAccount(accountId) {
   saveData();
   log('Offizielle Twitch Chat API für ' + accountName(accountId) + ' (' + user.login + ') verbunden. Tokens werden verschlüsselt gespeichert.');
   sendState();
-  void startEventSubSocket(accountId).catch(error => log('Twitch EventSub für ' + accountName(accountId) + ' konnte nicht gestartet werden: ' + error.message));
+  if (data.settings.giveaway && data.settings.giveaway.enabled) {
+    void startEventSubSocket(accountId).catch(error => log('Twitch EventSub für ' + accountName(accountId) + ' konnte nicht gestartet werden: ' + error.message));
+  }
 }
 async function sendTwitchChatMessageApi(accountId, channel, message) {
   const auth = await getValidTwitchApiAuth(accountId);
@@ -2059,6 +2061,7 @@ async function ensureEventSubSubscriptions(accountId, client) {
   }
 }
 async function startEventSubSocket(accountId, reconnectUrl = null, inheritedSubscriptions = null) {
+  if (!data.settings.giveaway || !data.settings.giveaway.enabled) return false;
   if (!data.twitchApiAuth || !data.twitchApiAuth[accountId]) return false;
   const WebSocketCtor = globalThis.WebSocket;
   if (typeof WebSocketCtor !== 'function') {
