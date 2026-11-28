@@ -1815,7 +1815,8 @@ async function refreshTwitchApiCredentials(accountId, saved) {
     refreshToken:refreshed.refresh_token,
     userId:String(saved.userId),
     login:String(saved.login),
-    clientId
+    clientId,
+    expiresAt:Date.now() + Math.max(60, Number(refreshed.expires_in) || 3600) * 1000
   };
 }
 async function getValidTwitchApiAuth(accountId) {
@@ -1850,7 +1851,7 @@ async function getValidTwitchApiAuth(accountId) {
     throw new Error('Dem Twitch-Login fehlt user:read:chat oder user:write:chat. Bitte Account erneut verbinden.');
   }
   if (Number(validated.expires_in) > 180) {
-    return {accessToken,userId:String(saved.userId),login:String(saved.login),clientId};
+    return {accessToken,userId:String(saved.userId),login:String(saved.login),clientId,expiresAt:Date.now()+Math.max(60,Number(validated.expires_in)||3600)*1000};
   }
   return refreshTwitchApiCredentials(accountId, saved);
 }
@@ -2009,7 +2010,9 @@ function isEventSubConnected(accountId, channelName = '') {
 async function ensureEventSubSubscriptions(accountId, client) {
   if (!client || !client.ready || !client.sessionId || eventSubClients.get(accountId) !== client) return;
   if (!data.settings.giveaway || !data.settings.giveaway.enabled) return;
-  const auth = await getValidTwitchApiAuth(accountId);
+  const auth = client.auth && Number(client.auth.expiresAt) > Date.now() + 60000
+    ? client.auth : await getValidTwitchApiAuth(accountId);
+  client.auth = auth;
   const channels = [...new Set([...streams.values()]
     .filter(stream => stream.accountId === accountId)
     .map(stream => nameFromUrl(stream.url).toLowerCase()).filter(Boolean))];
@@ -2061,7 +2064,7 @@ async function startEventSubSocket(accountId, reconnectUrl = null, inheritedSubs
     clearTimeout(eventSubReconnectTimers.get(accountId));
     eventSubReconnectTimers.delete(accountId);
   }
-  const auth = await getValidTwitchApiAuth(accountId);
+  const auth = reconnectUrl ? null : await getValidTwitchApiAuth(accountId);
   const previousClient = eventSubClients.get(accountId) || null;
   const socket = new WebSocketCtor(reconnectUrl || 'wss://eventsub.wss.twitch.tv/ws');
   const client = {
@@ -2072,6 +2075,7 @@ async function startEventSubSocket(accountId, reconnectUrl = null, inheritedSubs
     subscriptions:inheritedSubscriptions ? new Set(inheritedSubscriptions) : new Set(),
     subscriptionErrors:new Map(),
     previousClient:reconnectUrl ? previousClient : null,
+    auth:auth || (reconnectUrl && previousClient ? previousClient.auth : null),
     keepaliveTimer:null,
     welcomeTimer:null,
     reconnecting:!!reconnectUrl
@@ -2090,7 +2094,13 @@ async function startEventSubSocket(accountId, reconnectUrl = null, inheritedSubs
       catch { return; }
       const metadata = packet && packet.metadata || {};
       const payload = packet && packet.payload || {};
-      armEventSubKeepalive(client, payload.session && payload.session.keepalive_timeout_seconds || client.keepaliveSeconds || 10);
+      if (metadata.message_type === 'session_reconnect') {
+        // Keep the old socket alive until the replacement socket welcomes; do not
+        // apply its normal keepalive deadline during Twitch's reconnect grace window.
+        if (client.keepaliveTimer) { clearTimeout(client.keepaliveTimer); client.keepaliveTimer = null; }
+      } else {
+        armEventSubKeepalive(client, payload.session && payload.session.keepalive_timeout_seconds || client.keepaliveSeconds || 10);
+      }
       if (metadata.message_type === 'session_welcome') {
         if (client.welcomeTimer) { clearTimeout(client.welcomeTimer); client.welcomeTimer = null; }
         client.ready = true;
