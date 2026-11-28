@@ -293,7 +293,7 @@ VERSION 1.8.1 – PERFORMANCE, DIAGNOSTICS & BACKUP
   automatically backs up the current data file, and restarts the app. Backups
   include local history and settings. Twitch cookies and browser login sessions
   are not exported.
-- The current 1.9.4 work is on branch giveaway-dashboard-1-7-0 and is proposed
+- The current 1.9.6 work is on branch giveaway-dashboard-1-7-0 and is proposed
   in PR #1; it has not been merged into main.
 
 VERSION 1.9.1 – BROWSER-ONLY GIVEAWAY CHAT
@@ -348,6 +348,24 @@ VERSION 1.9.2 – WHITE/BLANK STREAM RECOVERY
 - After the page becomes healthy again, status checks, Watchtime and point
   reading resume. Existing point-baseline protections remain unchanged.
 - Static checks cover the blank-page probe, tracking pause and recovery limit.
+
+VERSION 1.9.6 – NEON BREAKER ARCADE MINI-GAME
+------------------------------------------------
+
+- The hidden five-click title Easter egg now launches Neon Breaker, a
+  completely different Breakout-style arcade game.
+- Move the paddle with the mouse, touch/drag, A/D or the arrow keys. Launch
+  the ball with Space or a click. Keep the energy ball in play and clear all
+  neon blocks to advance through increasingly difficult levels.
+- Armored and gold blocks need multiple hits. Consecutive blocks build a
+  combo multiplier. Falling power-ups can widen the paddle, split the ball
+  into multi-ball, slow the action or grant an extra life.
+- The game includes lives, level bonuses, session high score, pause/resume,
+  touch controls and a restart screen. The high score resets on app close.
+- The game runs in the dashboard only and does not change Twitch sessions,
+  send chat messages or write to the claimer data file.
+- Static smoke tests cover the title trigger, physics hooks, blocks, levels,
+  power-ups and input/pause cleanup.
 
 VERSION 1.9.5 – NEBULA DRIFT ARCADE MINI-GAME
 ------------------------------------------------
