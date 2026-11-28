@@ -21,7 +21,7 @@ const WATCH_TIME_TICK_MS = 30 * 1000; // lokale Live-Watchzeit mit weniger Timer
 const WATCH_TIME_BLOCK_MS = 5 * 60 * 1000; // normale Kanalpunkte alle 5 Minuten
 const WATCH_STREAK_MIN_SESSION_MS = 10 * 60 * 1000; // Mindest-Watchzeit je beobachtetem Stream
 const WATCH_STREAK_MIN_GAP_MS = 30 * 60 * 1000; // Mindestabstand zwischen beobachteten Streams
-const MAX_AUTO_BALANCE_DELTA = 300; // Größere Einzel-Sprünge gelten als unklare Baseline und werden nie als neue Punkte gezählt.
+const MAX_AUTO_BALANCE_DELTA = 300; // Sprünge ab 300 Punkten gelten als unklare Baseline und werden nie automatisch gutgeschrieben.
 const CHANNEL_POINTS_BASELINE_WARMUP_MS = 30 * 1000; // Twitch-Balance erst nach 30 Sekunden Lade-/Hydrationszeit als Ausgangsstand akzeptieren.
 // ===========================
 
@@ -151,7 +151,7 @@ function loadData() {
     for (const entry of data.history) {
       const observedDelta = Number(entry && entry.observedDelta);
       if (entry && entry.verified === true && Number.isFinite(observedDelta) &&
-          observedDelta > MAX_AUTO_BALANCE_DELTA) {
+          observedDelta >= MAX_AUTO_BALANCE_DELTA) {
         entry.verified = false;
         entry.invalidatedReason = 'Unplausible Kontostand-Erhöhung beim Truhen-Abgleich; aus Punkten ausgeschlossen';
         invalidatedPointRecords++;
@@ -166,7 +166,7 @@ function loadData() {
       if (!Number.isFinite(measuredDelta) || measuredDelta <= 0) continue;
       // Die alte, mit Watchtime steigende Grenze ließ selbst 1.300 Punkte
       // nach längerer Laufzeit durch. Große Einzel-Sprünge bleiben immer verdächtig.
-      if (measuredDelta > MAX_AUTO_BALANCE_DELTA) {
+      if (measuredDelta >= MAX_AUTO_BALANCE_DELTA) {
         entry.verified = false;
         entry.invalidatedReason = 'Unplausibler Kontostand-Sprung aus einer älteren Version; aus Punkten ausgeschlossen';
         invalidatedPointRecords++;
@@ -1034,7 +1034,7 @@ function syncObservedChannelBalance(s, current, source, minutes = 5) {
     // auf den bereits vorhandenen Kontostand darf auch nach Stunden nicht zählen.
     s.lastObservedChannelPoints = current;
     s.lastObservedChannelPointsAt = Date.now();
-    if (delta > MAX_AUTO_BALANCE_DELTA) {
+    if (delta >= MAX_AUTO_BALANCE_DELTA) {
       log(channel + ': ungewöhnlicher Kontostand-Sprung von +' + delta.toLocaleString('de-DE') +
         ' erkannt. Als neuer Ausgangsstand übernommen, aber NICHT als neue Punkte gezählt.');
       sendState();
@@ -1160,7 +1160,7 @@ async function verifyBonusPointsIncrease(s, pointsBefore) {
         stableCount = 1;
       }
       const delta = pointsAfter - pointsBefore;
-      if (delta > MAX_AUTO_BALANCE_DELTA && stableCount >= 2) {
+      if (delta >= MAX_AUTO_BALANCE_DELTA && stableCount >= 2) {
         s.lastObservedChannelPoints = pointsAfter;
         s.lastObservedChannelPointsAt = Date.now();
         s.pointsBaselineReady = true;
@@ -1385,6 +1385,13 @@ async function submitGiveawayEntry(round, account) {
   const accountId = account.id;
   const participant = round.participants[accountId];
   if (!participant || participant.status !== 'sending') return;
+  if (!data.settings.giveaway || !data.settings.giveaway.enabled) {
+    participant.status = 'failed';
+    participant.detail = 'Giveaway-Überwachung wurde vor dem Senden ausgeschaltet';
+    saveData();
+    sendState();
+    return;
+  }
   try {
     let target = [...streams.values()].find(s =>
       s.accountId === accountId && nameFromUrl(s.url).toLowerCase() === String(round.channel).toLowerCase()
