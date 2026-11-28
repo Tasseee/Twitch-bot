@@ -1,4 +1,4 @@
-// Twitch Claimer 1.8.0 - Nebula Dashboard fuer zwei Accounts
+// Twitch Claimer 1.8.1 - Nebula Dashboard fuer zwei Accounts
 // Start: npx electron twitch-claimer-v2.js
 
 const { app, BrowserWindow, ipcMain, shell, powerSaveBlocker, clipboard, dialog, Notification } = require('electron');
@@ -429,7 +429,8 @@ function toggleFloatingOverlay() {
 async function backupDataToFile() {
   if (!DATA_FILE || DATA_LOAD_ERROR) return;
   try {
-    await flushDataSave();
+    while (saveWriteBusy) await sleep(100);
+    flushDataSaveSync();
     const result = await dialog.showSaveDialog(mainWin,{
       title:'Twitch-Claimer-Daten sichern',
       defaultPath:path.join(app.getPath('documents'),'Twitch-Claimer-Backup-'+new Date().toISOString().replace(/[:.]/g,'-')+'.json'),
@@ -845,7 +846,18 @@ function sendStateNow() {
     },
     giveaway:{
       settings:JSON.parse(JSON.stringify(data.settings.giveaway || DEFAULT_GIVEAWAY_SETTINGS)),
-      rounds:(data.giveaways || []).slice(0, 10)
+      rounds:(data.giveaways || []).slice(0, 10),
+      metrics:(()=>{
+        const result={rounds:(data.giveaways||[]).length,attempts:{'account-1':0,'account-2':0},confirmed:{'account-1':0,'account-2':0},wins:{'account-1':0,'account-2':0}};
+        for(const round of data.giveaways||[]){
+          if(round.winner&&result.wins[round.winner.accountId]!==undefined)result.wins[round.winner.accountId]++;
+          for(const account of ACCOUNTS){const p=round.participants&&round.participants[account.id];if(!p)continue;
+            if(['sending','sent','confirmed','winner'].includes(p.status))result.attempts[account.id]++;
+            if(p.echoConfirmed||['confirmed','winner'].includes(p.status))result.confirmed[account.id]++;
+          }
+        }
+        return result;
+      })()
     },
     automation:{
       activeStreams:[...streams.values()].filter(s => !s.paused).length,
@@ -2700,7 +2712,7 @@ function setAutoReload(enabled) {
 
 // ---------- Oberfläche (HTML) ----------
 const HTML = `<!DOCTYPE html>
-<html lang="de"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Twitch Claimer 1.8.0</title>
+<html lang="de"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Twitch Claimer 1.8.1</title>
 <style>
   :root {
     color-scheme: dark;
@@ -3028,6 +3040,7 @@ const HTML = `<!DOCTYPE html>
       <label class="giveaway-toggle"><input id="giveawayEnabled" type="checkbox"> Giveaway-Erkennung einschalten</label>
       <span class="section-subtitle" id="giveawaySummary">Wartet auf Einstellungen</span>
     </div>
+    <p class="giveaway-help" id="giveawayMetrics">Teilnahme-Statistik wird geladen …</p>
     <div class="giveaway-grid">
       <label class="giveaway-field">Teilnahme-Wörter (kommagetrennt)
         <input id="giveawayKeywords" maxlength="500" value="15m, 100m, !join">
@@ -3392,6 +3405,9 @@ const HTML = `<!DOCTYPE html>
       setValue('giveawayIgn', cfg.minecraftIgn || 'GameLuchs');
       setValue('giveawayMessageTemplate', cfg.messageTemplate || 'Ing :{ign} pay mir');
     }
+    const metrics=giveaway&&giveaway.metrics||{};
+    const attempts=metrics.attempts||{};const confirmed=metrics.confirmed||{};const wins=metrics.wins||{};
+    $('giveawayMetrics').textContent='Runden: '+fmt(Number(metrics.rounds)||0)+' · A1 Echo: '+fmt(Number(confirmed['account-1'])||0)+'/'+fmt(Number(attempts['account-1'])||0)+' · A2 Echo: '+fmt(Number(confirmed['account-2'])||0)+'/'+fmt(Number(attempts['account-2'])||0)+' · Gewinne A1/A2: '+fmt(Number(wins['account-1'])||0)+'/'+fmt(Number(wins['account-2'])||0);
     const rounds = giveaway && Array.isArray(giveaway.rounds) ? giveaway.rounds : [];
     const latest = rounds.find(r => r.status !== 'expired') || rounds[0];
     $('giveawayStatus').textContent = !cfg.enabled ? 'DEAKTIVIERT' : (latest && latest.status === 'won' ? 'GEWINN ERKANNT' : 'ÜBERWACHT');
@@ -3669,10 +3685,12 @@ const HTML = `<!DOCTYPE html>
           ? fmt(a.channelPoints) + ' Kanalpunkte'
           : (a.channelPointsStatus === 'unavailable' ? 'Kanalpunkte nicht erkannt' : 'Kanalpunkte werden gelesen…');
         const details = document.createElement('span'); details.className = 'account-details';
-        details.textContent = balance + '   ·   Sitzung ' + fmt(a.sessionPoints || 0) + ' Punkte';
+        const baselineLabel = a.pointsBaselineReady ? 'Baseline gesichert' : 'Baseline wird erfasst';
+        details.textContent = balance + '   ·   Sitzung ' + fmt(a.sessionPoints || 0) + ' Punkte · ' + baselineLabel;
         line.append(accountLabel, status, details);
         line.title = 'Getrennte Twitch-Session. Letzter Kanalpunktestand: ' +
           (a.channelPointsCheckedAt ? new Date(a.channelPointsCheckedAt).toLocaleString('de-DE') : 'noch nicht gelesen') +
+          '. Baseline: ' + (a.pointsBaselineReady ? fmt(a.baselinePoints || 0) + ' Punkte, gesichert' : 'wird noch erfasst') +
           '. Sitzungs-Punkte zeigen nur verifizierte Twitch-Kontostand-Änderungen; Live-Zeit wird lokal erfasst.';
         metrics.appendChild(line);
       }
@@ -3857,7 +3875,7 @@ app.whenReady().then(() => {
     height: 940,
     minWidth: 960,
     minHeight: 700,
-    title: 'Twitch Claimer 1.8.0 · Nebula Dashboard',
+    title: 'Twitch Claimer 1.8.1 · Nebula Dashboard',
     show: false,
     webPreferences: { nodeIntegration: true, contextIsolation: false }
   });
