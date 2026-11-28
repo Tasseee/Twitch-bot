@@ -277,6 +277,9 @@ VERSION 1.8.1 – PERFORMANCE, DIAGNOSTICS & BACKUP
   every log entry.
 - Stream diagnostics summarize LIVE/OFFLINE/unknown channels, readable balances,
   and secured point baselines in the Automation Center.
+- The Performance Manager also attempts to map renderer PIDs to stream windows
+  and shows the highest measured per-window CPU consumers when Electron exposes
+  a matching process ID. Some Twitch windows may share or change renderer PIDs.
 - Each account/channel line now displays whether its channel-points baseline
   has been captured, and the stored baseline can be inspected in its tooltip.
 - A per-account Baseline button lets the user manually capture a stable visible
