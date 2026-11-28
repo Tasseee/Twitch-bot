@@ -90,24 +90,31 @@ DATA AND COMPATIBILITY
   folder as twitch-claimer-data.json.
 
 - After every bonus-chest click, the app reads the Twitch channel-points balance
-  immediately before the click and checks the new balance up to six times after
-  every click attempt, even if the chest button remains visible. The +50
+  immediately before the click using repeated stable readings and checks the
+  new balance up to seven times after every click attempt. The +50
   claim/statistic is recorded only when Twitch
   visibly confirms an increase of at least 50 points. If the balance cannot
   confirm it, the log says so and no 50-point claim is added.
 
 REAL TWITCH POINTS VERIFICATION
-- Before clicking a bonus chest, the app first confirms the chest is visible and
-  reads the current Channel Points balance from Twitch's visible chat panel.
-- It does not click the chest if the pre-click balance cannot be read.
-- After the click, it reads the balance again up to six times. A 50-point chest
-  is counted only if the visible balance rises by at least 50.
-- After each five minutes of locally observed LIVE time, it checks the real
-  Twitch balance. Only the difference that Twitch actually displays is logged;
-  if no increase is visible, the app records zero and retries at the next
-  five-minute block instead of estimating +10.
-- Extra balance changes visible at the same time as a chest click are retained
-  as observed balance changes, not silently discarded.
+- When a stream opens, the app waits for Twitch's points display and establishes
+  the starting balance only after three matching readings. The existing balance
+  is a baseline and is never counted as newly earned points.
+- The confirmed baseline is kept across later LIVE sessions; it is not reset
+  whenever the channel goes LIVE again.
+- Before clicking a bonus chest, the app confirms that the chest is visible and
+  reads a stable current balance from Twitch's visible chat panel. It does not
+  click if a stable pre-click balance cannot be read.
+- After the click, it checks the balance up to seven times. A 50-point chest is
+  counted only after at least two consecutive readings confirm an increase of
+  50 or more.
+- After each five minutes of locally observed LIVE time, the app checks the real
+  Twitch balance and requires repeated readings to confirm any change.
+- A suspiciously large balance jump (for example, 0 → 1,300 during a short
+  check) is treated as a corrected starting balance, not as newly earned points.
+  The new baseline is saved for the running session and the jump is not credited.
+- Smaller confirmed increases are logged as observed balance changes. Redemptions
+  that lower the balance are not counted as points earned.
 - Old unverified estimates in the previous watch/streak/claim history are
   preserved in the data file but excluded from current totals and rankings.
 - The app's local LIVE-time timer is not Twitch's own watch-time confirmation.
@@ -138,6 +145,6 @@ TROUBLESHOOTING
 
 
 UI / POINT RANKING
-- The ranking is based on the locally estimated sessionPoints values for Account 1 + Account 2 per channel.
+- The ranking is based on the verified sessionPoints values for Account 1 + Account 2 per channel.
 - Twitch channel balance is still displayed separately and is not used as earned-session ranking.
 - Floating point animations trigger only when the app detects a positive session-point increase after initial state load.
