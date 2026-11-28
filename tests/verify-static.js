@@ -88,7 +88,7 @@ check('Renderer crashes trigger bounded stream-window recovery', () => {
 });
 
 check('Concurrent saves use unique temporary files and avoid stale shutdown writes', () => {
-  assert.match(source, /\\.tmp-' \+ process\.pid \+ '-' \+ revision/);
+  assert.match(source, /\.tmp-' \+ process\.pid \+ '-' \+ revision/);
   assert.match(source, /if \(quitting \|\| revision !== saveRevision\)/);
   assert.match(source, /if \(saveWriteBusy && !quitSaveWaitActive\)/);
 });
