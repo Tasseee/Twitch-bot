@@ -1,4 +1,4 @@
-TWITCH CLAIMER 1.8.0 - SMART AUTOMATION
+TWITCH CLAIMER 1.8.1 - SMART AUTOMATION
 ==================================================
 
 WHAT CHANGED IN 1.7.0
@@ -187,7 +187,7 @@ PERFORMANCE / RESOURCE SAVING
   is still needed to compare CPU/RAM before and after the changes.
 
 
-VERSION 1.8.0 – SMART AUTOMATION AUDIT
+VERSION 1.8.1 – PERFORMANCE & DIAGNOSTICS
 --------------------------------------------------
 
 GIVEAWAY CHAT / AUTOMATIC PARTICIPATION
@@ -264,3 +264,46 @@ UI / POINT RANKING
 - The ranking is based on the verified sessionPoints values for Account 1 + Account 2 per channel.
 - Twitch channel balance is still displayed separately and is not used as earned-session ranking.
 - Floating point animations trigger only when the app detects a positive session-point increase after initial state load.
+
+
+VERSION 1.8.1 – PERFORMANCE, DIAGNOSTICS & BACKUP
+--------------------------------------------------
+
+- Log-triggered data saves are debounced and written asynchronously through a
+  temporary file and atomic rename. A final synchronous flush is reserved for
+  application shutdown.
+- Dashboard state updates are coalesced to reduce repeated full UI rendering.
+- Verified statistics are cached briefly to avoid rescanning large histories for
+  every log entry.
+- Stream diagnostics summarize LIVE/OFFLINE/unknown channels, readable balances,
+  and secured point baselines in the Automation Center.
+- Each account/channel line now displays whether its channel-points baseline
+  has been captured, and the stored baseline can be inspected in its tooltip.
+- Giveaway statistics show attempted entries, chat-echo confirmations and
+  detected wins separately for Account 1 and Account 2.
+- A small always-on-top Floating Overlay can be opened from Settings. It shows
+  active/LIVE stream counts and pending giveaway sends.
+- Settings include manual JSON backup and restore. Restore validates the JSON,
+  automatically backs up the current data file, and restarts the app. Backups
+  contain local history/settings, not Twitch cookies or login sessions.
+- The current 1.8.1 work is on branch giveaway-dashboard-1-7-0 and is proposed
+  in PR #1; it has not been merged into main.
+
+TWITCH CHAT API STATUS
+----------------------
+- The current Giveaway chat reader/sender still uses the Twitch page DOM as a
+  compatibility path. Twitch can change that page structure.
+- An official EventSub + Send Chat Message provider is a planned migration.
+  It requires a registered Twitch developer application, Client ID, user OAuth
+  tokens with chat scopes, and account/channel IDs. Do not paste tokens into
+  chat or commit them to the repository. The API provider is not enabled in
+  this release; no live Twitch OAuth or chat API test was performed.
+
+TEST STATUS FOR 1.8.1
+---------------------
+- Main Electron source passed a JavaScript syntax check after the changes.
+- Performance behavior and backup/restore still require a Windows runtime test.
+- The overlay and dashboard scripts require a live Electron test for display,
+  resizing, and window behavior.
+- No Twitch account session, live chat send, or actual Windows CPU/RAM
+  measurement was performed in this environment.
