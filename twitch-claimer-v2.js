@@ -1572,9 +1572,16 @@ async function submitGiveawayEntry(round, account) {
     log('Giveaway-Teilnahme bei ' + round.channel + ': ' + account.name +
       (participant.echoConfirmed ? ' wurde im Chat bestätigt.' : ' wurde versucht; Echo steht noch aus.'));
   } catch (error) {
-    participant.status = 'failed';
-    participant.detail = String(error.message || error).slice(0, 180);
-    log('Giveaway-Teilnahme bei ' + round.channel + ' für ' + account.name + ' fehlgeschlagen: ' + participant.detail);
+    if (participant.echoConfirmed) {
+      // Das Chat-Echo ist der stärkste Beleg: Ein späterer UI-/Fensterfehler
+      // darf eine bereits bestätigte Teilnahme nicht wieder auf FAILED setzen.
+      participant.status = 'confirmed';
+      participant.detail = 'Teilnahme im Twitch-Chat sichtbar bestätigt';
+    } else {
+      participant.status = 'failed';
+      participant.detail = String(error.message || error).slice(0, 180);
+      log('Giveaway-Teilnahme bei ' + round.channel + ' für ' + account.name + ' fehlgeschlagen: ' + participant.detail);
+    }
   }
   saveData();
   sendState();
