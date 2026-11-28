@@ -1943,6 +1943,11 @@ async function connectTwitchApiAccount(accountId) {
   if (!user || !user.id || !user.login || String(user.id) !== String(validated.user_id)) {
     throw new Error('Twitch-Account konnte nach der Autorisierung nicht eindeutig geprüft werden.');
   }
+  const oldClient = eventSubClients.get(accountId);
+  if (oldClient) {
+    eventSubClients.delete(accountId);
+    try { oldClient.socket.close(); } catch {}
+  }
   data.twitchApiAuth[accountId] = {
     clientId,
     userId:String(user.id),
@@ -1979,9 +1984,11 @@ async function sendTwitchChatMessageApi(accountId, channel, message) {
   }
   return { accepted:true, messageId:String(item.message_id || '') };
 }
-function isEventSubConnected(accountId) {
+function isEventSubConnected(accountId, channelName = '') {
   const client = eventSubClients.get(accountId);
-  return !!(client && client.ready && client.socket && client.socket.readyState === 1);
+  const channel = String(channelName || '').toLowerCase();
+  return !!(client && client.ready && client.socket && client.socket.readyState === 1 &&
+    (!channel || client.subscriptions.has(channel)));
 }
 async function ensureEventSubSubscriptions(accountId, client) {
   if (!client || !client.ready || !client.sessionId || eventSubClients.get(accountId) !== client) return;
@@ -2002,6 +2009,10 @@ async function ensureEventSubSubscriptions(accountId, client) {
       transport:{method:'websocket',session_id:client.sessionId}
     });
     client.subscriptions.add(channel);
+    const matchingStream = [...streams.values()].find(stream =>
+      stream.accountId === accountId && nameFromUrl(stream.url).toLowerCase() === channel
+    );
+    if (matchingStream) startGiveawayChatMonitor(matchingStream);
   }
 }
 async function startEventSubSocket(accountId, reconnectUrl = null, inheritedSubscriptions = null) {
@@ -2044,7 +2055,12 @@ async function startEventSubSocket(accountId, reconnectUrl = null, inheritedSubs
           }
         }
         log('Twitch EventSub Chat für ' + accountName(accountId) + ' verbunden.');
-        await ensureEventSubSubscriptions(accountId, client);
+        try { await ensureEventSubSubscriptions(accountId, client); }
+        finally {
+          for (const stream of streams.values()) {
+            if (stream.accountId === accountId) startGiveawayChatMonitor(stream);
+          }
+        }
         sendState();
         return;
       }
@@ -2524,6 +2540,7 @@ async function handleGiveawayChatMessage(stream, chatMessage) {
 }
 async function pollGiveawayChat(stream) {
   if (!stream || !data.settings.giveaway || !data.settings.giveaway.enabled || !hasStreamWindow(stream)) return;
+  if (isEventSubConnected(stream.accountId, nameFromUrl(stream.url))) return;
   const wc = stream.win.webContents;
   if (!wc || wc.isDestroyed() || wc.isLoading() || stream.giveawayPollBusy) return;
   stream.giveawayPollBusy = true;
@@ -2548,7 +2565,7 @@ function startGiveawayChatMonitor(stream) {
   clearInterval(stream.giveawayTimer);
   stream.giveawayTimer = null;
   if (!data.settings.giveaway || !data.settings.giveaway.enabled || !hasStreamWindow(stream)) return;
-  if (isEventSubConnected(stream.accountId)) return;
+  if (isEventSubConnected(stream.accountId, nameFromUrl(stream.url))) return;
   stream.giveawayTimer = setInterval(() => pollGiveawayChat(stream), getAutomationProfile().giveawayPollMs);
   pollGiveawayChat(stream);
 }
@@ -2574,7 +2591,10 @@ function setGiveawaySettings(input) {
     messageTemplate:template
   };
   for (const stream of streams.values()) startGiveawayChatMonitor(stream);
-  if (data.settings.giveaway.enabled) void syncEventSubSubscriptions();
+  if (data.settings.giveaway.enabled) {
+    if (!eventSubSyncTimer) eventSubSyncTimer = setInterval(() => { void syncEventSubSubscriptions(); }, 30000);
+    void syncEventSubSubscriptions();
+  }
   const persisted = saveData();
   log(data.settings.giveaway.enabled
     ? 'Giveaway-Überwachung eingeschaltet. Teilnahme-Wörter: ' + (keywords.join(', ') || 'keine')
@@ -4462,10 +4482,8 @@ app.whenReady().then(() => {
   saveData();
   startAutoReloadTimer();
   startOfflineRetryTimer();
-  if (data.settings.giveaway && data.settings.giveaway.enabled) {
-    eventSubSyncTimer = setInterval(() => { void syncEventSubSubscriptions(); }, 30000);
-    void syncEventSubSubscriptions();
-  }
+  eventSubSyncTimer = setInterval(() => { void syncEventSubSubscriptions(); }, 30000);
+  if (data.settings.giveaway && data.settings.giveaway.enabled) void syncEventSubSubscriptions();
   log('Programm gestartet, ' + streams.size + ' Stream(s) wiederhergestellt. Offline-Schutz: 5 eindeutige Bestätigungen über mindestens 2 Minuten erforderlich.');
   if (data.settings.keepAwake === false) {
     log('PC-Wachhalten ist in den Einstellungen ausgeschaltet.');
