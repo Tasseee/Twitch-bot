@@ -340,8 +340,8 @@ check('Neon Breaker supports mouse, touch, keyboard, pause and clean close', () 
 
 check('Giveaway submission opens and focuses the matching Twitch stream window', () => {
   assert.match(source, /enqueueStreamOpen\(target, \{ show:true, startMonitoring:true \}\)/);
-  assert.match(source, /target\\.win\\.show\\(\\);/);
-  assert.match(source, /target\\.win\\.focus\\(\\);/);
+  assert.ok(source.includes('target.win.show();'));
+  assert.ok(source.includes('target.win.focus();'));
   assert.match(source, /if \(typeof wc\.focus === 'function'\) wc\.focus\(\);/);
 });
 
