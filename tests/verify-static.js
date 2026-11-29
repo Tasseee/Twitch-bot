@@ -368,7 +368,7 @@ check('Electron dependency and app metadata are pinned to the current stable rel
 
 check('Windows launcher installs the pinned package and lets Electron bootstrap its first binary', () => {
   assert.match(launcher, /npm install --include=dev --no-audit --no-fund/);
-  assert.match(launcher, /node_modules\\electron\\package\.json/);
+  assert.ok(launcher.includes('node_modules/electron/package.json'));
   assert.match(launcher, /p\.version==='45\.5\.0'/);
   assert.match(launcher, /call npm start/);
   assert.match(launcher, /Electron downloads its runtime automatically on the first launch/);
