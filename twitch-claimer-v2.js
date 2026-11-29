@@ -944,14 +944,22 @@ function sendStateNow() {
 }
 
 // ---------- Bonus-Truhe ----------
-const CLICK_JS = `(function(){
-  const i = document.querySelector('.claimable-bonus__icon');
-  const b = i ? i.closest('button') : document.querySelector('button[aria-label*="Bonus"]');
-  if (b) { b.click(); return true; }
-  return false;
+const BONUS_CLAIM_FIND_JS = `(function(){
+ const visible=e=>{if(!e||!e.isConnected)return false;const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden'&&Number(s.opacity||1)>0};
+ const enabled=e=>!e.disabled&&e.getAttribute('aria-disabled')!=='true';
+ const sels=['.claimable-bonus__icon','[data-a-target="claimable-bonus"]','[data-test-selector="claimable-bonus"]','[data-a-target="claimable-bonus-button"]','[data-test-selector="claimable-bonus-button"]','[data-a-target*="claimable-bonus"]'];
+ const found=[];
+ for(const sel of sels)for(const n of document.querySelectorAll(sel)){const e=n.matches('button,[role="button"]')?n:n.closest('button,[role="button"]');if(e&&!found.includes(e))found.push(e)}
+ for(const e of document.querySelectorAll('button,[role="button"]')){
+  const label=[e.getAttribute('aria-label')||'',e.getAttribute('data-a-target')||'',e.getAttribute('data-test-selector')||'',e.title||'',e.innerText||e.textContent||''].join(' ').replace(/\\s+/g,' ').trim().toLowerCase();
+  const claim=/(claim|collect|sammeln|abholen|bonus)/i.test(label);
+  const context=!!e.querySelector('.claimable-bonus__icon,[data-a-target*="claimable-bonus"],[data-test-selector*="claimable-bonus"]')||/(claimable.?bonus|bonus.?chest|bonus.?truhe|bonus.?belohnung)/i.test(label);
+  if(claim&&context&&!found.includes(e))found.push(e)
+ }
+ return found.find(e=>visible(e)&&enabled(e))||null
 })()`;
-
-const EXISTS_JS = `!!(document.querySelector('.claimable-bonus__icon') || document.querySelector('button[aria-label*="Bonus"]'))`;
+const CLICK_JS = `(function(){const button=(${BONUS_CLAIM_FIND_JS});if(!button||(window.__tcBonusClickAt&&Date.now()-window.__tcBonusClickAt<4000))return false;window.__tcBonusClickAt=Date.now();button.click();return true})()`;
+const EXISTS_JS = `!!(${BONUS_CLAIM_FIND_JS})`;
 
 // Twitch-Kanalstatus mit Werbeschutz und wiederholter Offline-Bestaetigung erkennen.
 const LIVE_STATUS_JS = `(function(){
