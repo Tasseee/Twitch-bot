@@ -1,6 +1,31 @@
 TWITCH CLAIMER 1.9.3 - SMART AUTOMATION + BROWSER CHAT
 ==================================================
 
+VERSION 1.9.7 – BONUS-TRUHEN-ERKENNUNG & DIAGNOSE
+--------------------------------------------------
+
+- Bonus-Truhen werden über mehrere stabile Twitch-Merkmale erkannt:
+  data-test-selector="claimable-bonus", community-points-claim,
+  chat-claim-bonus-button, claimable-bonus__icon und exakte Claim-Beschriftungen.
+- Die Punkte-Zusammenfassung wird zuerst durchsucht; wenn Twitch den Button
+  außerhalb dieses Bereichs rendert, werden bekannte eindeutige Selektoren
+  zusätzlich im Dokument gesucht.
+- Allgemeine Buttons außerhalb eines klaren Channel-Points-Bereichs werden
+  ausdrücklich nicht anhand unspezifischer Wörter angeklickt.
+- Im Vollbild darf die sonst verborgene Punkte-Zusammenfassung berücksichtigt
+  werden, sofern der Claim-Button tatsächlich zu diesem Bereich gehört.
+- Ein 20-Sekunden-Klickschutz verhindert unmittelbare Doppelklicks.
+- Wenn keine Truhe erkannt wird, protokolliert der Claimer höchstens alle zwei
+  Minuten eine Diagnose: Punkte-Leiste gefunden, bekannte Marker und passende
+  Button-Beschriftungen. Das erleichtert die Anpassung nach Twitch-UI-Änderungen.
+- Nach einem Klick wird weiterhin nur eine exakt und wiederholt bestätigte
+  Erhöhung um 50 Punkte als Truhen-Gutschrift gezählt. Verschwindet der Button,
+  ohne dass +50 bestätigt werden, wird das als unbestätigt protokolliert und
+  nicht in die Statistik aufgenommen.
+- 36 statische Prüfungen liefen im V8-Test-Harness erfolgreich. Ein echter
+  Windows-/Electron-/Twitch-Live-Test bleibt erforderlich.
+
+
 WHAT CHANGED IN 1.7.0
 - Each Twitch channel appears only ONCE in the main list.
 - Account 1 and Account 2 have separate status, channel-point balance and session estimates on that row.
