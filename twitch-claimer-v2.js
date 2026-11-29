@@ -725,6 +725,16 @@ function recoverLowPointYield(s, currentPoints, gainedPoints, expectedPoints, wa
   return true;
 }
 
+function getLowPointYieldThreshold(windowWatchMs, watchBlockMs, basePointsPerBlock, minimumRateRatio) {
+  // Ein 5-Minuten-Tick Toleranz verhindert Reloads wegen leicht verzögerter Twitch-Gutschriften.
+  const expectedBlocks = Math.floor(Math.max(0, windowWatchMs - watchBlockMs) / watchBlockMs);
+  const expectedPoints = expectedBlocks * basePointsPerBlock;
+  return {
+    expectedPoints,
+    minimumExpectedPoints: Math.ceil(expectedPoints * minimumRateRatio)
+  };
+}
+
 function monitorLowPointYield(s, currentPoints) {
   if (!s || !Number.isInteger(currentPoints)) return;
   const now = Date.now();
@@ -766,11 +776,10 @@ function monitorLowPointYield(s, currentPoints) {
   const windowWatchMs = watchedMs - s.lowPointsWindowStartWatchMs;
   if (windowWatchMs < LOW_POINTS_MIN_WATCH_MS || s.lowPointsRecoveryBusy) return;
 
-  // Ein 5-Minuten-Tick Toleranz verhindert Reloads wegen leicht verzögerter Twitch-Gutschriften.
-  const expectedBlocks = Math.floor(Math.max(0, windowWatchMs - WATCH_TIME_BLOCK_MS) / WATCH_TIME_BLOCK_MS);
-  const expectedPoints = expectedBlocks * LOW_POINTS_BASE_POINTS_PER_BLOCK;
+  const { expectedPoints, minimumExpectedPoints } = getLowPointYieldThreshold(
+    windowWatchMs, WATCH_TIME_BLOCK_MS, LOW_POINTS_BASE_POINTS_PER_BLOCK, LOW_POINTS_MIN_RATE_RATIO
+  );
   const gainedPoints = Math.max(0, currentPoints - s.lowPointsWindowStartPoints);
-  const minimumExpectedPoints = Math.ceil(expectedPoints * LOW_POINTS_MIN_RATE_RATIO);
   if (expectedPoints > 0 && gainedPoints < minimumExpectedPoints) {
     recoverLowPointYield(s, currentPoints, gainedPoints, minimumExpectedPoints, windowWatchMs);
     return;
