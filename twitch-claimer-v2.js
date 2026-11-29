@@ -969,7 +969,7 @@ const BONUS_CLAIM_FIND_JS = "(function(){\n" +
 "  let aria=[]; try { aria=Array.from(root.querySelectorAll('[aria-label]')); } catch {}\n" +
 "  for(const node of aria) { const name=String(node.getAttribute('aria-label')||'').trim().toLowerCase(); if(!labels.has(name)) continue; const button=toButton(node); if(clickable(button)) return button; }\n" +
 "  const scopes=[]; if(root===document) { try { scopes.push(...document.querySelectorAll(SUMMARY)); } catch {} } else scopes.push(root);\n" +
-"  for(const scope of scopes) { for(const button of scope.querySelectorAll('button')) { const name=String(button.getAttribute('aria-label')||button.innerText||button.textContent||'').replace(/\\\\s+/g,' ').trim(); if(/^(claim|claim bonus|bonus|prämie|bonus einlösen|bonus claimen)$/i.test(name)&&clickable(button)) return button; } }\n" +
+"  for(const scope of scopes) { for(const button of scope.querySelectorAll('button')) { const name=String(button.getAttribute('aria-label')||button.innerText||button.textContent||'').replace(/\\s+/g,' ').trim(); if(/^(claim|claim bonus|bonus|prämie|bonus einlösen|bonus claimen)$/i.test(name)&&clickable(button)) return button; } }\n" +
 "  return null;\n" +
 " };\n" +
 " return findIn(summary) || findIn(document);\n" +
@@ -986,7 +986,7 @@ const BONUS_DIAGNOSTICS_JS = "(function(){\n" +
 " const summary=document.querySelector('[data-test-selector=\"community-points-summary\"]')||document.querySelector('.community-points-summary')||document.querySelector('[class*=\"community-points\" i]');\n" +
 " const selectors=['[data-test-selector=\"claimable-bonus\"]','[data-test-selector=\"community-points-claim\"]','button[data-a-target=\"chat-claim-bonus-button\"]','.claimable-bonus__icon','button[aria-label=\"Claim Bonus\"]'];\n" +
 " const counts={}; for(const selector of selectors){try{counts[selector]=document.querySelectorAll(selector).length;}catch{counts[selector]=-1;}}\n" +
-" const root=summary||document; const labels=Array.from(root.querySelectorAll('button,[role=\"button\"]')).map(el=>String(el.getAttribute('aria-label')||el.innerText||el.textContent||'').replace(/\\\\s+/g,' ').trim()).filter(v=>/(claim|bonus|prämie|einfordern|abholen|sammeln)/i.test(v)).slice(0,8);\n" +
+" const root=summary||document; const labels=Array.from(root.querySelectorAll('button,[role=\"button\"]')).map(el=>String(el.getAttribute('aria-label')||el.innerText||el.textContent||'').replace(/\\s+/g,' ').trim()).filter(v=>/(claim|bonus|prämie|einfordern|abholen|sammeln)/i.test(v)).slice(0,8);\n" +
 " return {summaryFound:!!summary,counts,labels};\n" +
 "})()";
 
