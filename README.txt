@@ -1,5 +1,27 @@
-TWITCH CLAIMER 1.9.9 - CLEAN ANIMATED DASHBOARD
-==================================================
+TWITCH CLAIMER 1.10.0 - SELF-HEALING POINTS WATCHDOG & CLEAN DASHBOARD
+==========================================================================
+
+VERSION 1.10.0 – AUTOMATISCHE RECOVERY BEI NIEDRIGEM PUNKTE-ZUWACHS
+-------------------------------------------------------------------
+
+- Der Claimer beobachtet den tatsächlich bestätigten Channel-Points-Kontostand
+  während einer gesunden, bestätigten LIVE-Sitzung.
+- Twitch nennt für nicht abonnierte Zuschauer +10 Punkte je 5 Minuten LIVE-Zeit.
+  Die Erkennung wartet trotzdem 25 Minuten aktive, lokal gemessene Watchtime und
+  berücksichtigt einen verzögerten 5-Minuten-Tick als Toleranz.
+- Nur wenn weniger als die Hälfte des konservativ erwarteten Zuwachses ankommt,
+  LIVE-Status und lesbarer Punktestand aktuell sind und keine Seiten-/Playerfehler
+  gemeldet werden, wird die Twitch-Seite automatisch neu geladen.
+- Ein Reload setzt die Watchtime nicht künstlich hoch und zählt keine Punkte
+  hinzu. Die bestehende Health-Prüfung muss die Seite danach erneut als gesund
+  bestätigen, bevor Watchtime und Punkteprüfung weiterlaufen.
+- Die niedrige-Punkte-Recovery teilt sich das vorhandene Wiederherstellungslimit:
+  maximal drei automatische Reloads pro Stream in 30 Minuten, auch zusammen
+  mit Reloads wegen erkannter Seitenfehler.
+- Nach Baseline-Neuerfassung, eingelösten Punkten, unklarem Status oder fehlender
+  Kontostand-Lesbarkeit wird der Beobachtungszeitraum neu begonnen bzw. pausiert.
+- 44 statische Prüfungen liefen im V8-Test-Harness erfolgreich. Ein echter
+  Windows-/Electron-/Twitch-Live-Test ist weiterhin erforderlich.
 
 VERSION 1.9.7 – BONUS-TRUHEN-ERKENNUNG & DIAGNOSE
 --------------------------------------------------
