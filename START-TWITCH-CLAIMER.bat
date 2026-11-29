@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-title Twitch Claimer 1.10.3 - Two Accounts
+title Twitch Claimer 1.10.4 - Two Accounts
 
 where node >nul 2>nul
 if errorlevel 1 if exist "%ProgramFiles%\nodejs\node.exe" set "PATH=%ProgramFiles%\nodejs;%PATH%"
@@ -22,7 +22,7 @@ if errorlevel 1 (
 node -e "const p=require('./node_modules/electron/package.json');process.exit(p.version==='45.5.0'?0:1)" >nul 2>nul
 if errorlevel 1 goto install_failed
 
-echo Starting Twitch Claimer 1.10.3...
+echo Starting Twitch Claimer 1.10.4...
 echo Electron downloads its runtime automatically on the first launch.
 call npm start
 set "APP_EXIT_CODE=%ERRORLEVEL%"
