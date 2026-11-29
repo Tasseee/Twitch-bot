@@ -122,8 +122,8 @@ check('Activity log offers all-events and errors-only filtering', () => {
 
 check('Activity log filter only changes rendering and preserves stored entries', () => {
   assert.ok(source.includes('renderActivityLog(lastLogEntries)'));
-  assert.doesNotMatch(source, /data\\.log\\s*=\\s*data\\.log\\.filter/);
-  assert.doesNotMatch(source, /st\\.log\\s*=\\s*st\\.log\\.filter/);
+  assert.ok(!source.includes('data.log = data.log.filter'));
+  assert.ok(!source.includes('st.log = st.log.filter'));
 });
 
 check('Chromium error pages are recognized even when they contain browser error text', () => {
