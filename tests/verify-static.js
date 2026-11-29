@@ -110,6 +110,22 @@ check('A vanished bonus button is not counted without an exact +50 balance chang
   assert.match(source, /Einlösung bleibt unbestätigt und wird nicht gezählt/);
 });
 
+check('Activity log offers all-events and errors-only filtering', () => {
+  assert.match(source, /id="logFilter"/);
+  assert.match(source, /<option value="all">Alle Einträge<\\/option>/);
+  assert.match(source, /<option value="errors">Nur Fehler<\\/option>/);
+  assert.match(source, /logFilterMode = \\\$('logFilter')\\.value === 'errors' \\? 'errors' : 'all'/);
+  assert.match(source, /function isLogProblem\\(message\\)/);
+  assert.match(source, /all\\.filter\\(entry => isLogProblem\\(entry && entry\\.msg\\)\\)/);
+  assert.match(source, /lastLogEntries = Array\\.isArray\\(st\\.log\\) \\? st\\.log : \\[\\]/);
+});
+
+check('Activity log filter only changes rendering and preserves stored entries', () => {
+  assert.match(source, /renderActivityLog\\(lastLogEntries\\)/);
+  assert.doesNotMatch(source, /data\\.log\\s*=\\s*data\\.log\\.filter/);
+  assert.doesNotMatch(source, /st\\.log\\s*=\\s*st\\.log\\.filter/);
+});
+
 check('Chromium error pages are recognized even when they contain browser error text', () => {
   const script = extractLiteral('STREAM_PAGE_HEALTH_JS');
   assert.match(script, /isBrowserError \|\| \(isTwitch && !hasTwitchContent\)/);
