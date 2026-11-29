@@ -17,27 +17,38 @@ function check(name, run) {
   checks.push(name);
 }
 
-function extractLiteral(name) {
+function extractScript(name) {
   const marker = 'const ' + name + ' = ';
   const declaration = source.indexOf(marker);
   assert.notEqual(declaration, -1, 'Missing declaration: ' + name);
   const start = declaration + marker.length;
   const quote = source[start];
   assert.ok(quote === '"' || quote === String.fromCharCode(96) || quote === "'", 'Unexpected literal type: ' + name);
-  let end = start + 1;
-  let escaped = false;
-  for (; end < source.length; end++) {
-    const char = source[end];
-    if (escaped) { escaped = false; continue; }
-    if (char === '\\') { escaped = true; continue; }
-    if (char === quote) break;
+  let end;
+  if (quote === String.fromCharCode(96)) {
+    let escaped = false;
+    end = start + 1;
+    for (; end < source.length; end++) {
+      const char = source[end];
+      if (escaped) { escaped = false; continue; }
+      if (char === '\\') { escaped = true; continue; }
+      if (char === quote) break;
+    }
+    assert.ok(end < source.length, 'Unterminated template: ' + name);
+    end += 1;
+  } else {
+    // String-concatenated embedded probes end at the declaration semicolon.
+    end = source.indexOf(';\\n', start);
+    assert.ok(end > start, 'Unterminated string expression: ' + name);
   }
-  assert.ok(end < source.length, 'Unterminated literal: ' + name);
-  const literal = source.slice(start, end + 1);
-  const interpolationMarker = '$' + '{';
-  assert.ok(!literal.slice(1, -1).includes(interpolationMarker), 'Unexpected interpolation in ' + name);
-  return vm.runInNewContext('(' + literal + ')');
+  const initializer = source.slice(start, end);
+  const context = {};
+  if (name === 'CLICK_JS' || name === 'EXISTS_JS') {
+    context.BONUS_CLAIM_FIND_JS = extractScript('BONUS_CLAIM_FIND_JS');
+  }
+  return vm.runInNewContext('(' + initializer + ')', context);
 }
+const extractLiteral = extractScript;
 
 check('Main Electron source parses', () => {
   new vm.Script(source, { filename: sourcePath });
@@ -62,8 +73,10 @@ for (const name of [
   'GIVEAWAY_SEND_JS',
   'GIVEAWAY_VERIFY_JS',
   'CHANNEL_POINTS_JS',
+  'BONUS_CLAIM_FIND_JS',
   'CLICK_JS',
   'EXISTS_JS',
+  'BONUS_DIAGNOSTICS_JS',
   'LIVE_STATUS_JS',
   'STREAM_PAGE_HEALTH_JS',
   'PAGE_ASSIST_JS'
@@ -73,6 +86,29 @@ for (const name of [
     new vm.Script(script, { filename: name + '.js' });
   });
 }
+
+check('Bonus claim detection uses stable markers and scoped text fallback', () => {
+  const helper = extractScript('BONUS_CLAIM_FIND_JS');
+  assert.match(helper, /data-test-selector="claimable-bonus"/);
+  assert.match(helper, /community-points-claim/);
+  assert.match(helper, /chat-claim-bonus-button/);
+  assert.match(helper, /findIn\(summary\) \|\| findIn\(document\)/);
+  assert.match(helper, /document\.fullscreenElement/);
+  assert.doesNotMatch(helper, /document\.querySelectorAll\(['"]button['"]\)/);
+});
+
+check('Missing bonus detections produce a throttled DOM diagnostic', () => {
+  assert.match(source, /BONUS_DIAGNOSTICS_JS/);
+  assert.match(source, /lastBonusDiagnosticsAt/);
+  assert.match(source, /Bonus-Diagnose/);
+  assert.match(source, /120000/);
+});
+
+check('A vanished bonus button is not counted without an exact +50 balance change', () => {
+  assert.match(source, /Claim-Schaltfläche ist nach dem Klick verschwunden/);
+  assert.match(source, /pointsVerified/);
+  assert.match(source, /Einlösung bleibt unbestätigt und wird nicht gezählt/);
+});
 
 check('Chromium error pages are recognized even when they contain browser error text', () => {
   const script = extractLiteral('STREAM_PAGE_HEALTH_JS');
