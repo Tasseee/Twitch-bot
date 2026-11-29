@@ -1,6 +1,6 @@
 {
   "name": "twitch-claimer",
-  "version": "1.10.3",
+  "version": "1.10.4",
   "private": true,
   "description": "Local Twitch Claimer desktop application",
   "main": "twitch-claimer-v2.js",
@@ -13,5 +13,6 @@
   },
   "devDependencies": {
     "electron": "45.5.0"
-  }
+  },
+  "productName": "Twitch Claimer"
 }
