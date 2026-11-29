@@ -194,6 +194,34 @@ check('A failed health inspection is not allowed to continue LIVE counting', () 
   assert.match(source, /handleStreamPageProblem\(s, 'health-check-failed'/);
 });
 
+check('Low-point watchdog waits for sustained healthy LIVE watchtime and a warmed balance baseline', () => {
+  const start = source.indexOf('function monitorLowPointYield');
+  const end = source.indexOf('function recordWatchTime', start);
+  assert.ok(start >= 0 && end > start, 'Could not isolate low-point watchdog');
+  const watchdog = source.slice(start, end);
+  assert.match(source, /LOW_POINTS_MIN_WATCH_MS = 25 \* 60 \* 1000/);
+  assert.match(source, /LOW_POINTS_BASE_POINTS_PER_BLOCK = 10/);
+  assert.match(watchdog, /s\.liveStatus === 'live'/);
+  assert.match(watchdog, /!s\.pageHealthPending/);
+  assert.match(watchdog, /!s\.pageProblemActive/);
+  assert.match(watchdog, /CHANNEL_POINTS_BASELINE_SETTLE_MS/);
+  assert.match(watchdog, /windowWatchMs < LOW_POINTS_MIN_WATCH_MS/);
+  assert.match(watchdog, /minimumExpectedPoints = Math\.ceil\(expectedPoints \* LOW_POINTS_MIN_RATE_RATIO\)/);
+});
+
+check('Low-point reload is bounded by the shared page-recovery limit and resumes after health check', () => {
+  const start = source.indexOf('function recoverLowPointYield');
+  const end = source.indexOf('function monitorLowPointYield', start);
+  assert.ok(start >= 0 && end > start, 'Could not isolate low-point recovery');
+  const recovery = source.slice(start, end);
+  assert.match(recovery, /pageRecoveryTimes = \(s\.pageRecoveryTimes \|\| \[\]\)\.filter/);
+  assert.match(recovery, /s\.pageRecoveryTimes\.length >= 3/);
+  assert.match(recovery, /wc\.reload\(\)/);
+  assert.match(recovery, /s\.pageHealthPending = true/);
+  assert.match(source, /monitorLowPointYield\(s, latest\)/);
+  assert.match(source, /s\.lowPointsRecoveryBusy = false/);
+});
+
 check('Restore waits for writes and blocks new saves before replacing the data file', () => {
   assert.match(source, /while\(saveWriteBusy\) await sleep\(25\)/);
   assert.match(source, /quitting = true;[\s\S]{0,80}flushDataSaveSync\(\)/);
