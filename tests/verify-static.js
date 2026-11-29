@@ -359,7 +359,7 @@ check('Giveaway entry is typed character-by-character before the existing send a
 
 
 check('Electron dependency and app metadata are pinned to the current stable release', () => {
-  assert.equal(packageJson.version, '1.10.3');
+  assert.equal(packageJson.version, '1.10.4');
   assert.equal(packageJson.main, 'twitch-claimer-v2.js');
   assert.equal(packageJson.devDependencies && packageJson.devDependencies.electron, '45.5.0');
   assert.equal(packageJson.scripts && packageJson.scripts.start, 'electron .');
@@ -382,6 +382,20 @@ check('Application prevents parallel instances and focuses the existing window',
   assert.match(source, /app\.on\('second-instance'/);
   assert.match(source, /if \(mainWin\.isMinimized\(\)\) mainWin\.restore\(\)/);
   assert.match(source, /mainWin\.show\(\);\s*mainWin\.focus\(\)/);
+});
+
+
+check('Legacy Electron userData directory is restored before app readiness', () => {
+  const start = source.indexOf('function restoreLegacyUserDataPath()');
+  const end = source.indexOf("const hasSingleInstanceLock = app.requestSingleInstanceLock();", start);
+  assert.ok(start >= 0 && end > start, 'Legacy userData resolver is missing');
+  const resolver = source.slice(start, end);
+  assert.match(resolver, /app\.getPath\('appData'\)/);
+  assert.match(resolver, /'Electron'/);
+  assert.match(resolver, /twitch-claimer-data\.json/);
+  assert.match(resolver, /app\.setPath\('userData', legacyPath\)/);
+  assert.match(source, /legacyUserDataPath = hasSingleInstanceLock \? restoreLegacyUserDataPath\(\) : null/);
+  assert.match(source, /legacyUserDataPath && !DATA_LOAD_ERROR/);
 });
 
   console.log('PASS: ' + checks.length + ' static checks');
