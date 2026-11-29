@@ -359,16 +359,20 @@ check('Giveaway entry is typed character-by-character before the existing send a
 
 
 check('Electron dependency and app metadata are pinned to the current stable release', () => {
-  assert.equal(packageJson.version, '1.10.2');
+  assert.equal(packageJson.version, '1.10.3');
   assert.equal(packageJson.main, 'twitch-claimer-v2.js');
   assert.equal(packageJson.devDependencies && packageJson.devDependencies.electron, '45.5.0');
   assert.equal(packageJson.scripts && packageJson.scripts.start, 'electron .');
   assert.equal(packageJson.scripts && packageJson.scripts.test, 'node tests/verify-static.js');
 });
 
-check('Windows launcher installs the pinned runtime and preserves the real exit code', () => {
-  assert.match(launcher, /npm install --no-audit --no-fund/);
+check('Windows launcher installs the pinned package and lets Electron bootstrap its first binary', () => {
+  assert.match(launcher, /npm install --include=dev --no-audit --no-fund/);
+  assert.match(launcher, /node_modules\\electron\\package\.json/);
+  assert.match(launcher, /p\.version==='45\.5\.0'/);
   assert.match(launcher, /call npm start/);
+  assert.match(launcher, /Electron downloads its runtime automatically on the first launch/);
+  assert.doesNotMatch(launcher, /node_modules\\electron\\dist\\electron\.exe/);
   assert.match(launcher, /endlocal\s*&\s*exit \/b %APP_EXIT_CODE%/);
   assert.doesNotMatch(launcher, /electron@latest|npx/);
 });
