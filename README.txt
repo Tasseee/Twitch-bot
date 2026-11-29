@@ -1,4 +1,20 @@
-TWITCH CLAIMER 1.10.3 - FIRST-RUN ELECTRON BOOTSTRAP
+TWITCH CLAIMER 1.10.4 - RESTORE PREVIOUS USER DATA
+VERSION 1.10.4 – ALTE STREAMS UND TWITCH-SITZUNGEN WIEDERHERSTELLEN
+-----------------------------------------------------------------
+
+- Behoben: Durch den neuen package.json-Programmnamen hatte Electron einen
+  anderen userData/AppData-Ordner verwendet. Die alte Streamliste und die
+  persistenten Twitch-Sitzungen wirkten dadurch verschwunden, waren aber noch
+  im vorherigen Ordner vorhanden.
+- Beim Start sucht die App vor dem Electron-ready-Ereignis nach der bisherigen
+  Datenbank `twitch-claimer-data.json` im alten Electron-AppData-Ordner.
+- Wenn sie gefunden wird, verwendet die App diesen bestehenden Ordner direkt
+  weiter. Es werden keine alten Daten verschoben oder überschrieben; dadurch
+  bleiben auch die persistenten Twitch-Login-Sitzungen am bisherigen Ort.
+- Die Suche berücksichtigt außerdem frühere Twitch-Claimer-Profilnamen.
+- Wenn die alte Datei nicht gefunden wird, bleibt der aktuelle Datenordner
+  unverändert. 50 statische Prüfungen einschließlich Datenpfad-Regressionstest.
+
 VERSION 1.10.3 – ELECTRON-ERSTSTART KORRIGIERT
 -----------------------------------------------------------------
 
