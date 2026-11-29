@@ -1,4 +1,19 @@
-TWITCH CLAIMER 1.10.1 - VISIBLE STREAM & SLOW GIVEAWAY ENTRY
+TWITCH CLAIMER 1.10.2 - PINNED ELECTRON & SINGLE INSTANCE
+VERSION 1.10.2 – STABILER START & EINZELINSTANZ-SCHUTZ
+-----------------------------------------------------------------
+
+- Electron ist auf Version 45.5.0 festgelegt. Der Launcher installiert diese
+  Version bei Bedarf über das mitgelieferte package.json und startet mit npm.
+- Der Launcher prüft die Installation, zeigt Installations-/Startfehler an
+  und gibt den tatsächlichen Prozess-Exitcode zurück.
+- Ein Ein-Instanz-Schutz verhindert parallele Bot-Prozesse, die dieselbe lokale
+  Datendatei gleichzeitig bearbeiten könnten. Ein zweiter Start holt das
+  bereits geöffnete Hauptfenster nach vorne.
+- GitHub Actions führt die statischen Prüfungen bei Pushes und Pull Requests
+  automatisch aus.
+- 49 statische Prüfungen sind im Repository enthalten. Ein realer
+  Windows-/Electron-/Twitch-Live-Test bleibt erforderlich.
+
 =================================================================
 
 VERSION 1.10.1 – STREAM ÖFFNEN, TEILNAHME LANGSAM TIPPEN & SENDEN
@@ -160,9 +175,11 @@ FIRST START
 2. Install Node.js LTS from https://nodejs.org/ if it is not installed.
    During setup, enable the option to add Node.js to PATH.
 3. Close old command windows after installation.
-4. Double-click START-TWITCH-CLAIMER.bat.
-5. The first start downloads Electron using npm/npx; an internet connection
-   is required for this download.
+4. Double-click START-TWITCH-CLAIMER.bat. The launcher installs the exact
+   Electron version from package.json if it is not installed yet.
+5. The first start installs the pinned Electron 45.5.0 runtime through npm;
+   an internet connection is required for the initial installation. Later
+   starts use the installed copy.
 6. Open Settings and sign in to Account 1 and Account 2 separately.
 7. Leave "Neue Streams in beiden Accounts oeffnen" enabled.
 8. Enter a Twitch channel and click Add. One channel row should appear.
@@ -423,7 +440,7 @@ BROWSER CHAT NOTES
 
 STATIC SMOKE TESTS
 ------------------
-- Run `node tests/verify-static.js` from the extracted project folder.
+- Run `npm test` or `node tests/verify-static.js` from the project folder.
 - This checks JavaScript syntax for the main Electron file, dashboard and
   embedded Twitch page scripts, plus static assertions that Giveaway
   reading/sending uses the Twitch browser DOM rather than an external chat API.
