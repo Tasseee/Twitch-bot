@@ -10,6 +10,10 @@ const vm = require('node:vm');
 
 const sourcePath = path.join(__dirname, '..', 'twitch-claimer-v2.js');
 const source = fs.readFileSync(sourcePath, 'utf8');
+const launcherPath = path.join(__dirname, '..', 'START-TWITCH-CLAIMER.bat');
+const launcher = fs.readFileSync(launcherPath, 'utf8');
+const packagePath = path.join(__dirname, '..', 'package.json');
+const packageJson = JSON.parse(fs.readFileSync(packagePath, 'utf8'));
 const checks = [];
 
 function check(name, run) {
@@ -351,6 +355,29 @@ check('Giveaway entry is typed character-by-character before the existing send a
   assert.match(source, /data:character/);
   assert.match(source, /send\.click\(\)/);
   assert.match(source, /GIVEAWAY_VERIFY_JS/);
+});
+
+
+check('Electron dependency and app metadata are pinned to the current stable release', () => {
+  assert.equal(packageJson.version, '1.10.2');
+  assert.equal(packageJson.main, 'twitch-claimer-v2.js');
+  assert.equal(packageJson.devDependencies && packageJson.devDependencies.electron, '45.5.0');
+  assert.equal(packageJson.scripts && packageJson.scripts.start, 'electron .');
+  assert.equal(packageJson.scripts && packageJson.scripts.test, 'node tests/verify-static.js');
+});
+
+check('Windows launcher installs the pinned runtime and preserves the real exit code', () => {
+  assert.match(launcher, /npm install --no-audit --no-fund/);
+  assert.match(launcher, /call npm start/);
+  assert.match(launcher, /endlocal\s*&\s*exit \/b %APP_EXIT_CODE%/);
+  assert.doesNotMatch(launcher, /electron@latest|npx/);
+});
+
+check('Application prevents parallel instances and focuses the existing window', () => {
+  assert.match(source, /app\.requestSingleInstanceLock\(\)/);
+  assert.match(source, /app\.on\('second-instance'/);
+  assert.match(source, /if \(mainWin\.isMinimized\(\)\) mainWin\.restore\(\)/);
+  assert.match(source, /mainWin\.show\(\);\s*mainWin\.focus\(\)/);
 });
 
   console.log('PASS: ' + checks.length + ' static checks');
