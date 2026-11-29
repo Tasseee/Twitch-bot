@@ -394,6 +394,7 @@ check('Legacy Electron userData directory is restored before app readiness', () 
   assert.match(resolver, /'Electron'/);
   assert.match(resolver, /twitch-claimer-data\.json/);
   assert.match(resolver, /app\.setPath\('userData', legacyPath\)/);
+  assert.match(resolver, /app\.setPath\('sessionData', legacyPath\)/);
   assert.match(source, /legacyUserDataPath = hasSingleInstanceLock \? restoreLegacyUserDataPath\(\) : null/);
   assert.match(source, /legacyUserDataPath && !DATA_LOAD_ERROR/);
 });
