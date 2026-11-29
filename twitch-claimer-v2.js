@@ -1,4 +1,4 @@
-// Twitch Claimer 1.9.7 - Nebula Dashboard fuer zwei Accounts
+// Twitch Claimer 1.9.8 - Nebula Dashboard fuer zwei Accounts
 // Start: npx electron twitch-claimer-v2.js
 
 const { app, BrowserWindow, ipcMain, shell, powerSaveBlocker, clipboard, dialog, Notification } = require('electron');
@@ -2991,7 +2991,7 @@ function setAutoReload(enabled) {
 
 // ---------- Oberfläche (HTML) ----------
 const HTML = `<!DOCTYPE html>
-<html lang="de"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Twitch Claimer 1.9.7</title>
+<html lang="de"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Twitch Claimer 1.9.8</title>
 <style>
   :root {
     color-scheme: dark;
@@ -3341,7 +3341,7 @@ const HTML = `<!DOCTYPE html>
   </section>
 
   <section class="panel bottom-panel">
-    <div class="section-heading"><div><h2 class="section-title">Aktivitätsprotokoll</h2><p class="section-subtitle">Ereignisse, erkannte Punkte und mögliche Fehler</p></div><span class="section-tag">LIVE LOG</span></div>
+    <div class="section-heading"><div><h2 class="section-title">Aktivitätsprotokoll</h2><p class="section-subtitle">Ereignisse, erkannte Punkte und mögliche Fehler</p></div><div style="display:flex;align-items:center;gap:10px;flex-shrink:0"><select id="logFilter" aria-label="Aktivitätsprotokoll filtern" style="background:#171d30;color:#edf1ff;border:1px solid rgba(160,174,218,.22);border-radius:8px;padding:7px 10px;max-width:145px"><option value="all">Alle Einträge</option><option value="errors">Nur Fehler</option></select><span class="section-tag">LIVE LOG</span></div></div>
     <div id="log"></div>
     <div class="log-actions"><button class="btn btn-quiet" id="clearLog">Protokoll leeren</button><button class="btn btn-quiet" id="openData">Datenordner öffnen</button></div>
     <div class="hint" id="dataFile"></div>
@@ -3468,6 +3468,8 @@ const HTML = `<!DOCTYPE html>
   const fmt = (n) => n.toLocaleString('de-DE');
   const previousChannelTotals = new Map();
   let firstStateReceived = false;
+  let logFilterMode = 'all';
+  let lastLogEntries = [];
 
   let secretTitleClicks = 0;
   let secretTitleResetTimer = null;
@@ -3969,6 +3971,10 @@ const HTML = `<!DOCTYPE html>
   $('showAll').onclick = () => ipcRenderer.send('showAll');
   $('autoReload').onchange = () => ipcRenderer.send('setAutoReload', $('autoReload').checked);
   $('clearLog').onclick = () => ipcRenderer.send('clearLog');
+  $('logFilter').onchange = () => {
+    logFilterMode = $('logFilter').value === 'errors' ? 'errors' : 'all';
+    renderActivityLog(lastLogEntries);
+  };
   $('openData').onclick = () => ipcRenderer.send('openData');
   $('overlayToggle').onclick = () => ipcRenderer.send('toggleOverlay');
   $('backupData').onclick = () => ipcRenderer.send('backupData');
@@ -4222,6 +4228,37 @@ const HTML = `<!DOCTYPE html>
     }
   }
 
+  function isLogProblem(message) {
+    return /(\bfehler\b|\berror\b|fehlgeschlagen|ohne wirkung|problem|konnte nicht|nicht eindeutig|nicht geladen|übersprungen)/i.test(String(message || ''));
+  }
+
+  function renderActivityLog(entries) {
+    const host = $('log');
+    const all = Array.isArray(entries) ? entries : [];
+    const visible = logFilterMode === 'errors' ? all.filter(entry => isLogProblem(entry && entry.msg)) : all;
+    host.innerHTML = '';
+    if (!visible.length) {
+      const empty = document.createElement('div');
+      empty.className = 'empty';
+      empty.textContent = logFilterMode === 'errors' ? 'Keine Fehler im Protokoll.' : 'Noch keine Ereignisse.';
+      host.appendChild(empty);
+      return;
+    }
+    for (const entry of visible) {
+      const row = document.createElement('div');
+      const message = String(entry && entry.msg || '');
+      const problem = isLogProblem(message);
+      row.className = problem ? 'log-row problem' : 'log-row';
+      const time = document.createElement('span');
+      time.className = 't';
+      time.textContent = new Date(entry.t).toLocaleString('de-DE');
+      const copy = document.createElement('span');
+      copy.textContent = (problem ? '⚠ ' : '') + message;
+      row.append(time, copy);
+      host.appendChild(row);
+    }
+  }
+
   function btn(text, cls, fn) {
     const b = document.createElement('button');
     b.className = 'btn ' + cls; b.textContent = text; b.onclick = fn;
@@ -4415,18 +4452,8 @@ const HTML = `<!DOCTYPE html>
     if (firstStateReceived) pointGains.forEach((gain) => animatePointGain(gain.key, gain.delta));
     firstStateReceived = true;
 
-    const logEl = $('log');
-    logEl.innerHTML = '';
-    if (st.log.length === 0) logEl.innerHTML = '<div class="empty">Noch keine Ereignisse.</div>';
-    for (const l of st.log) {
-      const row = document.createElement('div');
-      const message = String(l.msg || '');
-      const isProblem = /(\bfehler\b|\berror\b|fehlgeschlagen|ohne wirkung|problem|konnte nicht|nicht eindeutig|nicht geladen|übersprungen)/i.test(message);
-      row.className = isProblem ? 'log-row problem' : 'log-row';
-      const t = document.createElement('span'); t.className = 't'; t.textContent = new Date(l.t).toLocaleString('de-DE');
-      const m = document.createElement('span'); m.textContent = (isProblem ? '⚠ ' : '') + message;
-      row.append(t, m); logEl.appendChild(row);
-    }
+    lastLogEntries = Array.isArray(st.log) ? st.log : [];
+    renderActivityLog(lastLogEntries);
   });
 </script></body></html>`;
 
@@ -4580,7 +4607,7 @@ app.whenReady().then(() => {
     height: 940,
     minWidth: 960,
     minHeight: 700,
-    title: 'Twitch Claimer 1.9.7 · Nebula Dashboard',
+    title: 'Twitch Claimer 1.9.8 · Nebula Dashboard',
     show: false,
     webPreferences: { nodeIntegration: true, contextIsolation: false }
   });
