@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-title Twitch Claimer 1.9.7 - Two Accounts
+title Twitch Claimer 1.9.8 - Two Accounts
 
 rem Find Node.js, including the usual 64-bit installation directory.
 where node >nul 2>nul
@@ -13,7 +13,7 @@ if errorlevel 1 goto no_npm
 where npx >nul 2>nul
 if errorlevel 1 goto no_npx
 
-echo Starting Twitch Claimer 1.9.7 - Smart Automation...
+echo Starting Twitch Claimer 1.9.8 - Smart Automation...
 echo The first start downloads Electron. Internet access is required.
 echo.
 call npx --yes electron@latest "%~dp0twitch-claimer-v2.js"
