@@ -13,7 +13,7 @@ VERSION 1.10.3 – ELECTRON-ERSTSTART KORRIGIERT
   `npm install --include=dev` installiert.
 - 50 statische Prüfungen inklusive Regressionstest für diesen Erststart.
 
-VERSION 1.10.3 – STABILER START & EINZELINSTANZ-SCHUTZ
+VERSION 1.10.2 – STABILER START & EINZELINSTANZ-SCHUTZ
 -----------------------------------------------------------------
 
 - Electron ist auf Version 45.5.0 festgelegt. Der Launcher installiert diese
