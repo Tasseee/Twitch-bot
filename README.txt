@@ -11,7 +11,7 @@ VERSION 1.10.3 – ELECTRON-ERSTSTART KORRIGIERT
   wurde entfernt, damit der erste Electron-Start ausgeführt werden kann.
 - Entwicklungsabhängigkeiten werden bei Bedarf ausdrücklich mit
   `npm install --include=dev` installiert.
-- 50 statische Prüfungen inklusive Regressionstest für diesen Erststart.
+- 49 statische Prüfungen inklusive Regressionstest für diesen Erststart.
 
 VERSION 1.10.2 – STABILER START & EINZELINSTANZ-SCHUTZ
 -----------------------------------------------------------------
