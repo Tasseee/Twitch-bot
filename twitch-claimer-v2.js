@@ -1,4 +1,4 @@
-// Twitch Claimer 1.10.1 - Clean Animated Dashboard
+// Twitch Claimer 1.10.2 - Clean Animated Dashboard
 // Start: npx electron twitch-claimer-v2.js
 
 const { app, BrowserWindow, ipcMain, shell, powerSaveBlocker, clipboard, dialog, Notification } = require('electron');
@@ -3129,7 +3129,7 @@ function setAutoReload(enabled) {
 
 // ---------- Oberfläche (HTML) ----------
 const HTML = `<!DOCTYPE html>
-<html lang="de"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Twitch Claimer 1.10.1</title>
+<html lang="de"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Twitch Claimer 1.10.2</title>
 <style>
   :root {
     color-scheme: dark;
@@ -3348,7 +3348,7 @@ const HTML = `<!DOCTYPE html>
   @media(max-width:900px) { .automation-grid,.performance-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
   @media(max-width:540px) { .daily-chart { gap:4px; } .daily-value { font-size:8px; } .daily-label { font-size:9px; } }
 
-  /* ===== TWITCH CLAIMER 1.10.1 · CLEAN INTERFACE SYSTEM ===== */
+  /* ===== TWITCH CLAIMER 1.10.2 · CLEAN INTERFACE SYSTEM ===== */
   :root {
     --bg:#080d18; --surface:#111a2a; --surface-raised:#162236; --surface-soft:#0d1625;
     --border:rgba(148,163,184,.14); --border-strong:rgba(148,163,184,.24);
@@ -4940,7 +4940,20 @@ function openLoginWindow(accountId = selectedAccountId) {
   win.focus();
   log('Twitch-Loginfenster für ' + account.name + ' geöffnet.');
 }
-app.whenReady().then(() => {
+const hasSingleInstanceLock = app.requestSingleInstanceLock();
+if (hasSingleInstanceLock) {
+  app.on('second-instance', () => {
+    if (!mainWin || mainWin.isDestroyed()) return;
+    try {
+      if (mainWin.isMinimized()) mainWin.restore();
+      mainWin.show();
+      mainWin.focus();
+    } catch (error) {
+      console.warn('Vorhandenes Hauptfenster konnte nicht fokussiert werden:', error.message);
+    }
+  });
+
+  app.whenReady().then(() => {
   // Electron-Pfade erst nach app.whenReady() abfragen.
   DATA_FILE = path.join(app.getPath('userData'), 'twitch-claimer-data.json');
   loadData();
@@ -5055,7 +5068,7 @@ app.whenReady().then(() => {
     height: 940,
     minWidth: 960,
     minHeight: 700,
-    title: 'Twitch Claimer 1.10.1 · Clean Dashboard',
+    title: 'Twitch Claimer 1.10.2 · Clean Dashboard',
     show: false,
     webPreferences: { nodeIntegration: true, contextIsolation: false }
   });
@@ -5143,4 +5156,9 @@ app.on('before-quit', (event) => {
   loginWins.clear();
 });
 
-app.on('window-all-closed', () => app.quit());
+if (hasSingleInstanceLock) {
+  app.on('window-all-closed', () => app.quit());
+} else {
+  // Die zweite Instanz hat keine Fenster oder Daten geladen und beendet sich sauber.
+  app.quit();
+}
