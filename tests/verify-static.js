@@ -38,7 +38,7 @@ function extractScript(name) {
     end += 1;
   } else {
     // String-concatenated embedded probes end at the declaration semicolon.
-    end = source.indexOf(';\\n', start);
+    end = source.indexOf(';\n', start);
     assert.ok(end > start, 'Unterminated string expression: ' + name);
   }
   const initializer = source.slice(start, end);
