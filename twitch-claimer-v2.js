@@ -944,22 +944,45 @@ function sendStateNow() {
 }
 
 // ---------- Bonus-Truhe ----------
-const BONUS_CLAIM_FIND_JS = `(function(){
- const visible=e=>{if(!e||!e.isConnected)return false;const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden'&&Number(s.opacity||1)>0};
- const enabled=e=>!e.disabled&&e.getAttribute('aria-disabled')!=='true';
- const sels=['.claimable-bonus__icon','[data-a-target="claimable-bonus"]','[data-test-selector="claimable-bonus"]','[data-a-target="claimable-bonus-button"]','[data-test-selector="claimable-bonus-button"]','[data-a-target*="claimable-bonus"]'];
- const found=[];
- for(const sel of sels)for(const n of document.querySelectorAll(sel)){const e=n.matches('button,[role="button"]')?n:n.closest('button,[role="button"]');if(e&&!found.includes(e))found.push(e)}
- for(const e of document.querySelectorAll('button,[role="button"]')){
-  const label=[e.getAttribute('aria-label')||'',e.getAttribute('data-a-target')||'',e.getAttribute('data-test-selector')||'',e.title||'',e.innerText||e.textContent||''].join(' ').replace(/\\s+/g,' ').trim().toLowerCase();
-  const claim=/(claim|collect|sammeln|abholen|bonus)/i.test(label);
-  const context=!!e.querySelector('.claimable-bonus__icon,[data-a-target*="claimable-bonus"],[data-test-selector*="claimable-bonus"]')||/(claimable.?bonus|bonus.?chest|bonus.?truhe|bonus.?belohnung)/i.test(label);
-  if(claim&&context&&!found.includes(e))found.push(e)
- }
- return found.find(e=>visible(e)&&enabled(e))||null
-})()`;
-const CLICK_JS = `(function(){const button=(${BONUS_CLAIM_FIND_JS});if(!button||(window.__tcBonusClickAt&&Date.now()-window.__tcBonusClickAt<4000))return false;window.__tcBonusClickAt=Date.now();button.click();return true})()`;
-const EXISTS_JS = `!!(${BONUS_CLAIM_FIND_JS})`;
+// Twitchs Bonus-UI kann innerhalb oder außerhalb der Punkte-Zusammenfassung liegen.
+// Deshalb erst bekannte stabile Marker suchen, dann exakt benannte Buttons nur
+// innerhalb eines klaren Channel-Points-Bereichs berücksichtigen.
+const BONUS_CLAIM_FIND_JS = "(function(){\n" +
+" const SUMMARY = '[data-test-selector=\"community-points-summary\"], .community-points-summary, [class*=\"community-points\" i]';\n" +
+" const labels = new Set(['claim bonus','få bonus','bonus einfordern','reclamar bonificación','reclamar bono','récupérer un bonus','riscatta bonus','bónusz igénylése','bonus claimen','motta bonus','odbierz bonus','receber bónus','resgatar bônus','obține bonusul','vyzdvihnúť bonus','lunasta bonus','hämta bonus','nhận thưởng','bonusu al','vyzvednout bonus','διεκδίκηση μπόνους','получение бонуса','получить бонус','เคลมโบนัส','领取奖励','領取額外獎勵','ボーナスを受け取る','보너스 받기']);\n" +
+" const direct = ['[data-test-selector=\"claimable-bonus\"]','[data-test-selector=\"community-points-claim\"]','button[data-a-target=\"chat-claim-bonus-button\"]','.claimable-bonus__icon'];\n" +
+" const summary = document.querySelector('[data-test-selector=\"community-points-summary\"]') || document.querySelector('.community-points-summary') || document.querySelector('[class*=\"community-points\" i]');\n" +
+" const toButton = node => node && (node.matches('button') ? node : (node.closest('button') || node.querySelector('button')));\n" +
+" const rendered = el => {\n" +
+"  if (typeof el.checkVisibility === 'function') { try { if (el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})) return true; } catch {} }\n" +
+"  for (let node=el; node && node!==document.documentElement; node=node.parentElement) { const st=getComputedStyle(node); if(st.display==='none'||st.visibility==='hidden'||Number(st.opacity||1)===0) return false; }\n" +
+"  return true;\n" +
+" };\n" +
+" const clickable = el => {\n" +
+"  if(!el||!el.isConnected||el.disabled||el.getAttribute('aria-disabled')==='true'||getComputedStyle(el).pointerEvents==='none') return false;\n" +
+"  if(rendered(el)) return true;\n" +
+"  return !!(document.fullscreenElement && el.closest(SUMMARY));\n" +
+" };\n" +
+" const findIn = root => {\n" +
+"  if(!root) return null;\n" +
+"  for(const selector of direct) { let nodes=[]; try { nodes=Array.from(root.querySelectorAll(selector)); } catch {} for(const node of nodes) { const button=toButton(node); if(clickable(button)) return button; } }\n" +
+"  let aria=[]; try { aria=Array.from(root.querySelectorAll('[aria-label]')); } catch {}\n" +
+"  for(const node of aria) { const name=String(node.getAttribute('aria-label')||'').trim().toLowerCase(); if(!labels.has(name)) continue; const button=toButton(node); if(clickable(button)) return button; }\n" +
+"  const scopes=[]; if(root===document) { try { scopes.push(...document.querySelectorAll(SUMMARY)); } catch {} } else scopes.push(root);\n" +
+"  for(const scope of scopes) { for(const button of scope.querySelectorAll('button')) { const name=String(button.getAttribute('aria-label')||button.innerText||button.textContent||'').replace(/\\\\s+/g,' ').trim(); if(/^(claim|claim bonus|bonus|prämie|bonus einlösen|bonus claimen)$/i.test(name)&&clickable(button)) return button; } }\n" +
+"  return null;\n" +
+" };\n" +
+" return findIn(summary) || findIn(document);\n" +
+"})()";
+const CLICK_JS = String.raw\`(function(){\n  const button = (\${BONUS_CLAIM_FIND_JS});\n  if (!button || (window.__tcBonusClickAt && Date.now() - window.__tcBonusClickAt < 20000)) return false;\n  window.__tcBonusClickAt = Date.now();\n  button.click();\n  return true;\n})()\`;
+const EXISTS_JS = String.raw\`!!(\${BONUS_CLAIM_FIND_JS})\`;
+const BONUS_DIAGNOSTICS_JS = "(function(){\n" +
+" const summary=document.querySelector('[data-test-selector=\"community-points-summary\"]')||document.querySelector('.community-points-summary')||document.querySelector('[class*=\"community-points\" i]');\n" +
+" const selectors=['[data-test-selector=\"claimable-bonus\"]','[data-test-selector=\"community-points-claim\"]','button[data-a-target=\"chat-claim-bonus-button\"]','.claimable-bonus__icon','button[aria-label=\"Claim Bonus\"]'];\n" +
+" const counts={}; for(const selector of selectors){try{counts[selector]=document.querySelectorAll(selector).length;}catch{counts[selector]=-1;}}\n" +
+" const root=summary||document; const labels=Array.from(root.querySelectorAll('button,[role=\"button\"]')).map(el=>String(el.getAttribute('aria-label')||el.innerText||el.textContent||'').replace(/\\\\s+/g,' ').trim()).filter(v=>/(claim|bonus|prämie|einfordern|abholen|sammeln)/i.test(v)).slice(0,8);\n" +
+" return {summaryFound:!!summary,counts,labels};\n" +
+"})()";
 
 // Twitch-Kanalstatus mit Werbeschutz und wiederholter Offline-Bestaetigung erkennen.
 const LIVE_STATUS_JS = `(function(){
@@ -1820,7 +1843,20 @@ async function tick(s) {
     if (!wc || wc.isDestroyed() || wc.isLoading()) return;
     // Erst prüfen, ob eine Truhe sichtbar ist. Ohne Truhe keine unnötige Balance-Abfrage.
     const bonusAvailable = await wc.executeJavaScript(EXISTS_JS);
-    if (!bonusAvailable) return;
+    if (!bonusAvailable) {
+      if (!s.lastBonusDiagnosticsAt || Date.now() - s.lastBonusDiagnosticsAt > 120000) {
+        s.lastBonusDiagnosticsAt = Date.now();
+        try {
+          const info = await wc.executeJavaScript(BONUS_DIAGNOSTICS_JS);
+          const markers = Object.entries(info && info.counts || {}).filter(([, count]) => count > 0).map(([selector, count]) => selector + '=' + count).join(', ') || 'keine bekannten Marker';
+          const labels = info && info.labels && info.labels.length ? ' · Beschriftungen: ' + info.labels.join(' | ') : '';
+          log(name + ': Bonus-Diagnose: Punkte-Leiste ' + (info && info.summaryFound ? 'gefunden' : 'nicht gefunden') + '; ' + markers + labels + '.');
+        } catch (error) {
+          log(name + ': Bonus-Diagnose konnte nicht gelesen werden: ' + String(error && error.message || error));
+        }
+      }
+      return;
+    }
 
     // Erst einen stabilen Ausgangsstand aufbauen, danach den aktuellen Stand mehrfach lesen.
     const initialBaseline = await ensureChannelPointsBaseline(s);
@@ -1846,9 +1882,12 @@ async function tick(s) {
     log('Klickversuch bei ' + name + ': Bonus-Button gefunden und geklickt');
     await sleep(1200);
     if (!hasStreamWindow(s)) return;
-    const stillThere = await s.win.webContents.executeJavaScript(EXISTS_JS);
     const pointsVerified = await verifyBonusPointsIncrease(s, pointsBefore);
-    if (stillThere && !pointsVerified) {
+    if (!hasStreamWindow(s)) return;
+    const stillThere = await s.win.webContents.executeJavaScript(EXISTS_JS);
+    if (!stillThere && !pointsVerified) {
+      log(name + ': Claim-Schaltfläche ist nach dem Klick verschwunden, aber +50 wurden im Kontostand nicht bestätigt. Einlösung bleibt unbestätigt und wird nicht gezählt.');
+    } else if (stillThere && !pointsVerified) {
       log('Klick bei ' + name + ': Bonus-Button wird weiterhin angezeigt und die Erhöhung um 50 Punkte wurde nicht bestätigt. Neuer Versuch folgt.');
     } else if (stillThere && pointsVerified) {
       log(name + ': +50 Punkte wurden trotz noch sichtbarem Bonus-Button im Punktestand bestätigt.');
