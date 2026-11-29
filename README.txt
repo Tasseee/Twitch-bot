@@ -1,4 +1,4 @@
-TWITCH CLAIMER 1.9.8 - SMART AUTOMATION + BROWSER CHAT
+TWITCH CLAIMER 1.9.9 - CLEAN ANIMATED DASHBOARD
 ==================================================
 
 VERSION 1.9.7 – BONUS-TRUHEN-ERKENNUNG & DIAGNOSE
@@ -37,6 +37,26 @@ VERSION 1.9.8 – AKTIVITÄTSPROTOKOLL-FILTER
 - Der Filter verändert oder löscht keine gespeicherten Log-Daten. „Protokoll
   leeren“ bleibt eine getrennte, bewusste Aktion.
 - 38 statische Prüfungen liefen im V8-Test-Harness erfolgreich.
+
+
+VERSION 1.9.9 – KOMPLETTES DASHBOARD-REDESIGN
+--------------------------------------------------
+
+- Einheitliches Dark-UI mit ruhigerem Blau-/Cyan-Akzent, konsistenten Karten,
+  Abständen, Typografie, Formularen und Buttons.
+- Neues responsives Grid: Ranking und Giveaway, Automation und Performance,
+  Statistik und Benachrichtigungen werden auf breiten Fenstern übersichtlich
+  nebeneinander angeordnet. Auf schmalen Fenstern wechseln alle Bereiche in
+  eine gut lesbare einspaltige Ansicht.
+- Stream-Zeilen, Account-Status, Log, Einstellungsfenster und Benachrichtigungen
+  haben eigene, konsistente Layouts.
+- Dezente Einblend-, Hover-, Status-Puls- und Diagramm-Animationen; bei
+  aktivierter Betriebssystem-Einstellung „Bewegung reduzieren“ werden sie
+  weitgehend abgeschaltet.
+- Die vorhandenen DOM-IDs und Renderer-Aktionen bleiben erhalten. Die
+  Überarbeitung ist auf Darstellung und responsives Layout beschränkt.
+- 42 statische Prüfungen liefen im V8-Test-Harness erfolgreich. Ein realer
+  Windows-/Electron-Layouttest steht noch aus.
 
 
 WHAT CHANGED IN 1.7.0
