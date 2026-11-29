@@ -115,9 +115,9 @@ check('Activity log offers all-events and errors-only filtering', () => {
   assert.ok(source.includes('<option value="all">Alle Einträge</option>'));
   assert.ok(source.includes('<option value="errors">Nur Fehler</option>'));
   assert.ok(source.includes("logFilterMode = $('logFilter').value === 'errors' ? 'errors' : 'all'"));
-  assert.match(source, /function isLogProblem\\(message\\)/);
-  assert.match(source, /all\\.filter\\(entry => isLogProblem\\(entry && entry\\.msg\\)\\)/);
-  assert.match(source, /lastLogEntries = Array\\.isArray\\(st\\.log\\) \\? st\\.log : \\[\\]/);
+  assert.ok(source.includes('function isLogProblem(message)'));
+  assert.ok(source.includes('all.filter(entry => isLogProblem(entry && entry.msg))'));
+  assert.ok(source.includes('lastLogEntries = Array.isArray(st.log) ? st.log : []'));
 });
 
 check('Activity log filter only changes rendering and preserves stored entries', () => {
