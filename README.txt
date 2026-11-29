@@ -1,5 +1,19 @@
-TWITCH CLAIMER 1.10.2 - PINNED ELECTRON & SINGLE INSTANCE
-VERSION 1.10.2 – STABILER START & EINZELINSTANZ-SCHUTZ
+TWITCH CLAIMER 1.10.3 - FIRST-RUN ELECTRON BOOTSTRAP
+VERSION 1.10.3 – ELECTRON-ERSTSTART KORRIGIERT
+-----------------------------------------------------------------
+
+- Fehler behoben: Electron 42+ lädt die eigentliche Anwendungs-Binärdatei erst
+  beim ersten Start über den Electron-CLI. `npm install` allein erzeugt
+  `electron.exe` nicht mehr.
+- Der Launcher prüft jetzt das richtige npm-Paket 45.5.0 und startet danach
+  `npm start`. Der Electron-CLI lädt die Laufzeit beim ersten Start selbst.
+- Die fehlerhafte Vorab-Prüfung auf `node_modules/electron/dist/electron.exe`
+  wurde entfernt, damit der erste Electron-Start ausgeführt werden kann.
+- Entwicklungsabhängigkeiten werden bei Bedarf ausdrücklich mit
+  `npm install --include=dev` installiert.
+- 50 statische Prüfungen inklusive Regressionstest für diesen Erststart.
+
+VERSION 1.10.3 – STABILER START & EINZELINSTANZ-SCHUTZ
 -----------------------------------------------------------------
 
 - Electron ist auf Version 45.5.0 festgelegt. Der Launcher installiert diese
@@ -177,9 +191,10 @@ FIRST START
 3. Close old command windows after installation.
 4. Double-click START-TWITCH-CLAIMER.bat. The launcher installs the exact
    Electron version from package.json if it is not installed yet.
-5. The first start installs the pinned Electron 45.5.0 runtime through npm;
-   an internet connection is required for the initial installation. Later
-   starts use the installed copy.
+5. The first start installs the pinned Electron npm package if needed and
+   then Electron downloads its runtime automatically when the app starts.
+   Internet access is required for that first runtime download; later starts
+   reuse the downloaded runtime.
 6. Open Settings and sign in to Account 1 and Account 2 separately.
 7. Leave "Neue Streams in beiden Accounts oeffnen" enabled.
 8. Enter a Twitch channel and click Add. One channel row should appear.
