@@ -1,8 +1,23 @@
-TWITCH CLAIMER 1.10.0 - SELF-HEALING POINTS WATCHDOG & CLEAN DASHBOARD
-==========================================================================
+TWITCH CLAIMER 1.10.1 - VISIBLE STREAM & SLOW GIVEAWAY ENTRY
+=================================================================
+
+VERSION 1.10.1 – STREAM ÖFFNEN, TEILNAHME LANGSAM TIPpen & SENDEN
+-----------------------------------------------------------------
+
+- Bei erkannter Giveaway-Teilnahme wird der zugehörige Twitch-Stream sichtbar
+  geöffnet bzw. nach vorne geholt, bevor die Chat-Eingabe beginnt.
+- Das Teilnahme-Wort wird im Chat-Editor Zeichen für Zeichen mit ca. 90 ms
+  Abstand eingegeben; anschließend wird wie bisher der Senden-Button verwendet.
+- Die bestehende Prüfung des Chat-Echos bleibt aktiv. Unklare Sendeversuche
+  werden nicht automatisch erneut abgeschickt.
+- Der serielle Sendeabstand und die bestehenden Teilnahme-Sicherungen bleiben
+  erhalten.
+- 46 statische Prüfungen im V8-Test-Harness; ein realer Windows-/Electron-
+  Twitch-Chat-Test ist noch ausstehend.
 
 VERSION 1.10.0 – AUTOMATISCHE RECOVERY BEI NIEDRIGEM PUNKTE-ZUWACHS
 -------------------------------------------------------------------
+
 
 - Der Claimer beobachtet den tatsächlich bestätigten Channel-Points-Kontostand
   während einer gesunden, bestätigten LIVE-Sitzung.
