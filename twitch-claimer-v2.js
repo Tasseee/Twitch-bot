@@ -1,4 +1,4 @@
-// Twitch Claimer 1.10.3 - Clean Animated Dashboard
+// Twitch Claimer 1.10.4 - Clean Animated Dashboard
 // Start: npx electron twitch-claimer-v2.js
 
 const { app, BrowserWindow, ipcMain, shell, powerSaveBlocker, clipboard, dialog, Notification } = require('electron');
@@ -3129,7 +3129,7 @@ function setAutoReload(enabled) {
 
 // ---------- Oberfläche (HTML) ----------
 const HTML = `<!DOCTYPE html>
-<html lang="de"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Twitch Claimer 1.10.3</title>
+<html lang="de"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Twitch Claimer 1.10.4</title>
 <style>
   :root {
     color-scheme: dark;
@@ -3348,7 +3348,7 @@ const HTML = `<!DOCTYPE html>
   @media(max-width:900px) { .automation-grid,.performance-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
   @media(max-width:540px) { .daily-chart { gap:4px; } .daily-value { font-size:8px; } .daily-label { font-size:9px; } }
 
-  /* ===== TWITCH CLAIMER 1.10.3 · CLEAN INTERFACE SYSTEM ===== */
+  /* ===== TWITCH CLAIMER 1.10.4 · CLEAN INTERFACE SYSTEM ===== */
   :root {
     --bg:#080d18; --surface:#111a2a; --surface-raised:#162236; --surface-soft:#0d1625;
     --border:rgba(148,163,184,.14); --border-strong:rgba(148,163,184,.24);
@@ -4940,7 +4940,37 @@ function openLoginWindow(accountId = selectedAccountId) {
   win.focus();
   log('Twitch-Loginfenster für ' + account.name + ' geöffnet.');
 }
+function restoreLegacyUserDataPath() {
+  // Before package.json was added, Electron launched this script with its
+  // default app name ("Electron"). Newer package metadata changed userData
+  // to a brand-named directory, making the old stream list and Twitch
+  // persistent sessions appear to be missing. Reuse the old directory in
+  // place so both JSON data and persistent session cookies stay available.
+  const currentPath = path.resolve(app.getPath('userData'));
+  const appDataPath = app.getPath('appData');
+  const legacyNames = ['Electron', 'electron', 'twitch-claimer', 'TwitchClaimer', 'Twitch-Claimer'];
+  const normalized = value => path.resolve(value).replace(/[\\/]+$/, '').toLowerCase();
+
+  for (const name of legacyNames) {
+    const legacyPath = path.join(appDataPath, name);
+    if (normalized(legacyPath) === normalized(currentPath)) continue;
+    const legacyDataFile = path.join(legacyPath, 'twitch-claimer-data.json');
+    try {
+      if (!fs.statSync(legacyDataFile).isFile()) continue;
+      app.setPath('userData', legacyPath);
+      console.log('Vorhandener Twitch-Claimer-Datenspeicher wird weiterverwendet:', legacyPath);
+      return legacyPath;
+    } catch (error) {
+      if (!error || error.code !== 'ENOENT') {
+        console.warn('Alter Twitch-Claimer-Datenspeicher konnte nicht geprüft werden:', error.message);
+      }
+    }
+  }
+  return null;
+}
+
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
+const legacyUserDataPath = hasSingleInstanceLock ? restoreLegacyUserDataPath() : null;
 if (hasSingleInstanceLock) {
   app.on('second-instance', () => {
     if (!mainWin || mainWin.isDestroyed()) return;
@@ -4957,6 +4987,9 @@ if (hasSingleInstanceLock) {
   // Electron-Pfade erst nach app.whenReady() abfragen.
   DATA_FILE = path.join(app.getPath('userData'), 'twitch-claimer-data.json');
   loadData();
+  if (legacyUserDataPath && !DATA_LOAD_ERROR) {
+    log('Vorhandene Streams und Twitch-Sitzungen aus dem bisherigen AppData-Ordner übernommen.');
+  }
   if (DATA_LOAD_ERROR) {
     dialog.showErrorBox(
       'Twitch Claimer – vorhandene Daten konnten nicht gelesen werden',
@@ -5068,7 +5101,7 @@ if (hasSingleInstanceLock) {
     height: 940,
     minWidth: 960,
     minHeight: 700,
-    title: 'Twitch Claimer 1.10.3 · Clean Dashboard',
+    title: 'Twitch Claimer 1.10.4 · Clean Dashboard',
     show: false,
     webPreferences: { nodeIntegration: true, contextIsolation: false }
   });
