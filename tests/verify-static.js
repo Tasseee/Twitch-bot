@@ -206,7 +206,17 @@ check('Low-point watchdog waits for sustained healthy LIVE watchtime and a warme
   assert.match(watchdog, /!s\.pageProblemActive/);
   assert.match(watchdog, /CHANNEL_POINTS_BASELINE_SETTLE_MS/);
   assert.match(watchdog, /windowWatchMs < LOW_POINTS_MIN_WATCH_MS/);
-  assert.match(watchdog, /minimumExpectedPoints = Math\.ceil\(expectedPoints \* LOW_POINTS_MIN_RATE_RATIO\)/);
+  assert.match(watchdog, /getLowPointYieldThreshold\(/);
+  const thresholdStart = source.indexOf('function getLowPointYieldThreshold');
+  const thresholdEnd = source.indexOf('function monitorLowPointYield', thresholdStart);
+  assert.ok(thresholdStart >= 0 && thresholdEnd > thresholdStart, 'Could not isolate conservative yield threshold');
+  const threshold = vm.runInNewContext('(' + source.slice(thresholdStart, thresholdEnd).trim() + ')');
+  const twentyFiveMinutes = threshold(25 * 60 * 1000, 5 * 60 * 1000, 10, 0.5);
+  assert.equal(twentyFiveMinutes.expectedPoints, 40);
+  assert.equal(twentyFiveMinutes.minimumExpectedPoints, 20);
+  const twentyMinutes = threshold(20 * 60 * 1000, 5 * 60 * 1000, 10, 0.5);
+  assert.equal(twentyMinutes.expectedPoints, 30);
+  assert.equal(twentyMinutes.minimumExpectedPoints, 15);
 });
 
 check('Low-point reload is bounded by the shared page-recovery limit and resumes after health check', () => {
