@@ -121,7 +121,7 @@ check('Activity log offers all-events and errors-only filtering', () => {
 });
 
 check('Activity log filter only changes rendering and preserves stored entries', () => {
-  assert.match(source, /renderActivityLog\\(lastLogEntries\\)/);
+  assert.ok(source.includes('renderActivityLog(lastLogEntries)'));
   assert.doesNotMatch(source, /data\\.log\\s*=\\s*data\\.log\\.filter/);
   assert.doesNotMatch(source, /st\\.log\\s*=\\s*st\\.log\\.filter/);
 });
