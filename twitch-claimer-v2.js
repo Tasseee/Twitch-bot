@@ -1,4 +1,4 @@
-// Twitch Claimer 1.9.9 - Clean Animated Dashboard
+// Twitch Claimer 1.10.0 - Clean Animated Dashboard
 // Start: npx electron twitch-claimer-v2.js
 
 const { app, BrowserWindow, ipcMain, shell, powerSaveBlocker, clipboard, dialog, Notification } = require('electron');
@@ -24,6 +24,9 @@ const WATCH_STREAK_MIN_GAP_MS = 30 * 60 * 1000; // Mindestabstand zwischen beoba
 const MAX_AUTO_BALANCE_DELTA = 300; // Sprünge ab 300 Punkten gelten als unklare Baseline und werden nie automatisch gutgeschrieben.
 const CHANNEL_POINTS_BASELINE_WARMUP_MS = 30 * 1000; // Twitch-Balance erst nach 30 Sekunden Lade-/Hydrationszeit als Ausgangsstand akzeptieren.
 const CHANNEL_POINTS_BASELINE_SETTLE_MS = 10 * 60 * 1000; // Erste 10 Minuten nach der allerersten Baseline: verzögerte Kontostand-Hydration nicht als Verdienst zählen.
+const LOW_POINTS_MIN_WATCH_MS = 25 * 60 * 1000; // Erst nach 25 Minuten tatsächlich gemessener LIVE-Zeit eine niedrige Punkte-Rate bewerten.
+const LOW_POINTS_BASE_POINTS_PER_BLOCK = 10; // Twitch-Basisrate für nicht abonnierte Zuschauer: +10 je 5 Minuten.
+const LOW_POINTS_MIN_RATE_RATIO = 0.5; // Nur bei weniger als der Hälfte der konservativen Erwartung neu laden.
 // ===========================
 
 // Jeder Account bekommt eine eigene persistente Electron-Session (eigene Twitch-Cookies).
@@ -666,11 +669,123 @@ function startWatchSession(s) {
   s.watchLastTickAt = now;
 }
 
+function resetLowPointYieldWindow(s, points = null, watchMs = null) {
+  if (!s) return;
+  if (Number.isInteger(points) && Number.isFinite(watchMs)) {
+    s.lowPointsWindowStartedAt = Date.now();
+    s.lowPointsWindowStartPoints = points;
+    s.lowPointsWindowLastPoints = points;
+    s.lowPointsWindowStartWatchMs = watchMs;
+  } else {
+    s.lowPointsWindowStartedAt = null;
+    s.lowPointsWindowStartPoints = null;
+    s.lowPointsWindowLastPoints = null;
+    s.lowPointsWindowStartWatchMs = null;
+  }
+}
+
+function recoverLowPointYield(s, currentPoints, gainedPoints, expectedPoints, watchedMs) {
+  const now = Date.now();
+  if (!s || s.lowPointsRecoveryBusy || !hasStreamWindow(s)) return false;
+  const wc = s.win && s.win.webContents;
+  if (!wc || wc.isDestroyed() || wc.isLoading() || s.liveStatus !== 'live' ||
+      s.offlinePending || s.pageHealthPending || s.pageProblemActive || s.pageProblemKind) return false;
+
+  // Niedrige Punkte-Rate und erkannte Seitenfehler teilen sich dasselbe Limit:
+  // höchstens drei automatische Wiederherstellungen pro Stream in 30 Minuten.
+  s.pageRecoveryTimes = (s.pageRecoveryTimes || []).filter(t => now - t < 30 * 60 * 1000);
+  const lastRecovery = Number(s.pageRecoveryTimes[s.pageRecoveryTimes.length - 1]) || 0;
+  if (s.pageRecoveryTimes.length >= 3 || (lastRecovery && now - lastRecovery < 2 * 60 * 1000)) {
+    if (!s.lowPointsRecoveryLimitLoggedAt || now - s.lowPointsRecoveryLimitLoggedAt > 10 * 60 * 1000) {
+      s.lowPointsRecoveryLimitLoggedAt = now;
+      log(nameFromUrl(s.url) + ': Punkte-Notfall-Reload wegen des gemeinsamen Limits (max. 3 Wiederherstellungen in 30 Minuten) übersprungen.');
+    }
+    return false;
+  }
+
+  s.pageRecoveryTimes.push(now);
+  s.lowPointsRecoveryBusy = true;
+  s.pageHealthPending = true;
+  s.watchLastTickAt = null;
+  resetLowPointYieldWindow(s, currentPoints, watchedMs);
+  const minutes = Math.round(watchedMs / 60000);
+  log(nameFromUrl(s.url) + ' (' + accountName(s.accountId) + '): auffällig niedriger Punkte-Zuwachs trotz bestätigtem LIVE-Status und ohne Seitenfehler: +' +
+    gainedPoints.toLocaleString('de-DE') + ' statt mindestens ' + expectedPoints.toLocaleString('de-DE') +
+    ' Punkten in ' + minutes + ' Minuten. Twitch-Seite wird automatisch neu geladen (' +
+    s.pageRecoveryTimes.length + '/3 Wiederherstellungen in 30 Minuten).');
+  try {
+    wc.reload();
+  } catch (error) {
+    s.lowPointsRecoveryBusy = false;
+    s.pageHealthPending = false;
+    s.watchLastTickAt = s.liveStatus === 'live' ? Date.now() : null;
+    log(nameFromUrl(s.url) + ': automatischer Reload wegen niedriger Punkte-Rate fehlgeschlagen: ' + error.message);
+  }
+  sendState();
+  return true;
+}
+
+function monitorLowPointYield(s, currentPoints) {
+  if (!s || !Number.isInteger(currentPoints)) return;
+  const now = Date.now();
+  const wc = s.win && s.win.webContents;
+  const profile = getAutomationProfile();
+  const liveCheckAge = now - (Number(s.liveCheckedAt) || 0);
+  const liveCheckMaxAge = Math.max(profile.liveStatusMs * 3, 3 * 60 * 1000) + 30000;
+  const healthyLive = s.liveStatus === 'live' && !s.offlinePending && !s.pageHealthPending &&
+    !s.pageProblemActive && !s.pageProblemKind && s.channelPointsStatus === 'ok' &&
+    hasStreamWindow(s) && wc && !wc.isDestroyed() && !wc.isLoading() &&
+    Number(s.liveCheckedAt) > 0 && liveCheckAge <= liveCheckMaxAge;
+  if (!healthyLive) {
+    resetLowPointYieldWindow(s);
+    return;
+  }
+
+  const watchState = getWatchState(s);
+  const baselineCapturedAt = Number(watchState.pointsBaselineCapturedAt) || 0;
+  // Die erste 10-Minuten-Hydration darf niemals einen Reload auslösen.
+  if (!baselineCapturedAt || now - baselineCapturedAt < CHANNEL_POINTS_BASELINE_SETTLE_MS) {
+    resetLowPointYieldWindow(s);
+    return;
+  }
+
+  const watchedMs = Number(watchState.currentSessionWatchMs) || 0;
+  if (!Number.isFinite(s.lowPointsWindowStartWatchMs) ||
+      !Number.isInteger(s.lowPointsWindowStartPoints) ||
+      !Number.isInteger(s.lowPointsWindowLastPoints)) {
+    resetLowPointYieldWindow(s, currentPoints, watchedMs);
+    return;
+  }
+  // Ein eingelöster Reward senkt den Saldo. Dann beginnt die Vergleichsperiode neu.
+  if (watchedMs < s.lowPointsWindowStartWatchMs || currentPoints < s.lowPointsWindowLastPoints) {
+    resetLowPointYieldWindow(s, currentPoints, watchedMs);
+    return;
+  }
+  s.lowPointsWindowLastPoints = currentPoints;
+
+  const windowWatchMs = watchedMs - s.lowPointsWindowStartWatchMs;
+  if (windowWatchMs < LOW_POINTS_MIN_WATCH_MS || s.lowPointsRecoveryBusy) return;
+
+  // Ein 5-Minuten-Tick Toleranz verhindert Reloads wegen leicht verzögerter Twitch-Gutschriften.
+  const expectedBlocks = Math.floor(Math.max(0, windowWatchMs - WATCH_TIME_BLOCK_MS) / WATCH_TIME_BLOCK_MS);
+  const expectedPoints = expectedBlocks * LOW_POINTS_BASE_POINTS_PER_BLOCK;
+  const gainedPoints = Math.max(0, currentPoints - s.lowPointsWindowStartPoints);
+  const minimumExpectedPoints = Math.ceil(expectedPoints * LOW_POINTS_MIN_RATE_RATIO);
+  if (expectedPoints > 0 && gainedPoints < minimumExpectedPoints) {
+    recoverLowPointYield(s, currentPoints, gainedPoints, minimumExpectedPoints, windowWatchMs);
+    return;
+  }
+
+  // Normale Punkte-Rate: eine neue, unabhängige Beobachtungsperiode beginnen.
+  resetLowPointYieldWindow(s, currentPoints, watchedMs);
+}
+
 function recordWatchTime(s) {
   if (!s) return;
   const state = getWatchState(s);
   if (s.liveStatus !== 'live' || s.offlinePending || s.pageHealthPending || s.pageProblemActive || !hasStreamWindow(s)) {
     s.watchLastTickAt = null;
+    resetLowPointYieldWindow(s);
     return;
   }
   const wc = s.win.webContents;
@@ -1303,6 +1418,7 @@ function handleStreamPageProblem(s, kind, detail, immediate = false) {
     s.pageProblemLogged = false;
   }
   s.pageProblemChecks = (s.pageProblemChecks || 0) + 1;
+  resetLowPointYieldWindow(s);
   s.pageHealthPending = false;
   s.pageProblemActive = true;
   s.watchLastTickAt = null;
@@ -1396,6 +1512,8 @@ async function checkLiveStatus(s) {
       return;
     }
     clearStreamPageProblem(s);
+    // Erst nach einer erfolgreich geprüften, wieder geladenen Seite den Recovery-Lock lösen.
+    s.lowPointsRecoveryBusy = false;
     // Das Partnerfenster kann waehrend der asynchronen Pruefung wegen eines
     // bestaetigten OFFLINE-Status geschlossen worden sein. Dann kein LIVE mehr setzen.
     if (!hasStreamWindow(s) || s.win !== win) return;
@@ -1723,6 +1841,7 @@ async function verifyObservedWatchPoints(s) {
     } else {
       syncObservedChannelBalance(s, latest, 'observed-twitch-balance', minutes);
     }
+    monitorLowPointYield(s, latest);
   } finally {
     s.watchPointsBusy = false;
     if (s.pendingWatchPointsCheck && !s.busy && !s.pointsBusy) {
@@ -2417,6 +2536,7 @@ function createStreamWindow(s, show = false, minimizeOnReady = true) {
   });
   win.webContents.on('did-start-loading', () => {
     if (s.win === win) {
+      resetLowPointYieldWindow(s);
       s.pageHealthPending = true;
       s.watchLastTickAt = null;
       sendState();
@@ -2543,6 +2663,8 @@ function addStreamForAccount(input, paused = false, restored = false, accountId 
     assistTimer: null, probeBusy: false, watchTimer: null, giveawayTimer:null, giveawayPollBusy:false, watchLastTickAt: null,
     pageHealthPending:true, pageProblemActive:false, pageProblemKind:null, pageProblemSinceAt:null, pageProblemChecks:0,
     pageProblemLogged:false, pageRecoveryBusy:false, pageRecoveryTimes:[], pageRecoveryLimitLogged:false,
+    lowPointsWindowStartedAt:null, lowPointsWindowStartPoints:null, lowPointsWindowLastPoints:null,
+    lowPointsWindowStartWatchMs:null, lowPointsRecoveryBusy:false, lowPointsRecoveryLimitLoggedAt:0,
     lastWatchSaveAt: 0, lastWatchUiUpdateAt: 0, inspectionQueued: false, openQueueEntry: null, showAfterOpen: false
   };
   streams.set(id, s);
@@ -2991,7 +3113,7 @@ function setAutoReload(enabled) {
 
 // ---------- Oberfläche (HTML) ----------
 const HTML = `<!DOCTYPE html>
-<html lang="de"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Twitch Claimer 1.9.9</title>
+<html lang="de"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Twitch Claimer 1.10.0</title>
 <style>
   :root {
     color-scheme: dark;
@@ -3210,7 +3332,7 @@ const HTML = `<!DOCTYPE html>
   @media(max-width:900px) { .automation-grid,.performance-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
   @media(max-width:540px) { .daily-chart { gap:4px; } .daily-value { font-size:8px; } .daily-label { font-size:9px; } }
 
-  /* ===== TWITCH CLAIMER 1.9.9 · CLEAN INTERFACE SYSTEM ===== */
+  /* ===== TWITCH CLAIMER 1.10.0 · CLEAN INTERFACE SYSTEM ===== */
   :root {
     --bg:#080d18; --surface:#111a2a; --surface-raised:#162236; --surface-soft:#0d1625;
     --border:rgba(148,163,184,.14); --border-strong:rgba(148,163,184,.24);
@@ -4917,7 +5039,7 @@ app.whenReady().then(() => {
     height: 940,
     minWidth: 960,
     minHeight: 700,
-    title: 'Twitch Claimer 1.9.9 · Clean Dashboard',
+    title: 'Twitch Claimer 1.10.0 · Clean Dashboard',
     show: false,
     webPreferences: { nodeIntegration: true, contextIsolation: false }
   });
