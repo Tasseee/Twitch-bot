@@ -1,4 +1,4 @@
-TWITCH CLAIMER 1.9.7 - SMART AUTOMATION + BROWSER CHAT
+TWITCH CLAIMER 1.9.8 - SMART AUTOMATION + BROWSER CHAT
 ==================================================
 
 VERSION 1.9.7 – BONUS-TRUHEN-ERKENNUNG & DIAGNOSE
@@ -24,6 +24,19 @@ VERSION 1.9.7 – BONUS-TRUHEN-ERKENNUNG & DIAGNOSE
   nicht in die Statistik aufgenommen.
 - 36 statische Prüfungen liefen im V8-Test-Harness erfolgreich. Ein echter
   Windows-/Electron-/Twitch-Live-Test bleibt erforderlich.
+
+
+VERSION 1.9.8 – AKTIVITÄTSPROTOKOLL-FILTER
+--------------------------------------------------
+
+- Das Aktivitätsprotokoll hat jetzt einen Filter mit „Alle Einträge“ und
+  „Nur Fehler“. Die Fehleransicht verwendet dieselbe Erkennung wie die rote
+  Fehler-Markierung im Protokoll.
+- Der Filter aktualisiert sich auch bei neuen Log-Einträgen und merkt sich die
+  gewählte Ansicht während der App-Sitzung.
+- Der Filter verändert oder löscht keine gespeicherten Log-Daten. „Protokoll
+  leeren“ bleibt eine getrennte, bewusste Aktion.
+- 38 statische Prüfungen liefen im V8-Test-Harness erfolgreich.
 
 
 WHAT CHANGED IN 1.7.0
