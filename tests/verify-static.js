@@ -126,6 +126,38 @@ check('Activity log filter only changes rendering and preserves stored entries',
   assert.ok(!source.includes('st.log = st.log.filter'));
 });
 
+check('Dashboard uses a complete clean responsive grid design', () => {
+  assert.ok(source.includes('--surface-raised:#162236'));
+  assert.ok(source.includes('grid-template-areas:'));
+  assert.ok(source.includes('"leaderboard giveaway"'));
+  assert.ok(source.includes('"automation giveaway"'));
+  assert.ok(source.includes('"streams streams"'));
+  assert.ok(source.includes('max-width:980px'));
+  assert.ok(source.includes('max-width:680px'));
+});
+
+check('Dashboard animations respect reduced-motion preferences', () => {
+  assert.ok(source.includes('@keyframes panelReveal'));
+  assert.ok(source.includes('@keyframes rowReveal'));
+  assert.ok(source.includes('@keyframes statusPulse'));
+  assert.ok(source.includes('prefers-reduced-motion:reduce'));
+  assert.ok(source.includes('animation:none !important;transition:none !important'));
+});
+
+check('Main dashboard cards, forms, stream rows and log have explicit styles', () => {
+  for (const selector of ['.panel {','.section-heading {','.stat-card {','.giveaway-grid {','.automation-tile,',
+    '.item {','.account-line {','.channel-actions {','.bottom-panel #log {','.modal {']) {
+    assert.ok(source.includes(selector), 'Missing dashboard design rule: ' + selector);
+  }
+});
+
+check('Existing controls and functional element IDs remain present after redesign', () => {
+  for (const id of ['accountSelect','add','list','giveawayEnabled','logFilter','clearLog','settingsOpen',
+    'miniGameOverlay','miniGameCanvas','backupData','restoreData']) {
+    assert.ok(source.includes('id="' + id + '"'), 'Missing UI id: ' + id);
+  }
+});
+
 check('Chromium error pages are recognized even when they contain browser error text', () => {
   const script = extractLiteral('STREAM_PAGE_HEALTH_JS');
   assert.match(script, /isBrowserError \|\| \(isTwitch && !hasTwitchContent\)/);
