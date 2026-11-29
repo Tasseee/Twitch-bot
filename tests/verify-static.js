@@ -338,5 +338,19 @@ check('Neon Breaker supports mouse, touch, keyboard, pause and clean close', () 
   assert.match(source, /cancelAnimationFrame\(miniGameFrame\)/);
 });
 
+check('Giveaway submission opens and focuses the matching Twitch stream window', () => {
+  assert.match(source, /enqueueStreamOpen\(target, \{ show:true, startMonitoring:true \}\)/);
+  assert.match(source, /target\.win\.show\(\);[\\s\\S]*?target\.win\.focus\(\);/);
+  assert.match(source, /if \(typeof wc\.focus === 'function'\) wc\.focus\(\);/);
+});
+
+check('Giveaway entry is typed character-by-character before the existing send and echo verification', () => {
+  assert.match(source, /for \(const character of String\(message\)\)/);
+  assert.match(source, /await pause\(90\)/);
+  assert.match(source, /data:character/);
+  assert.match(source, /send\.click\(\)/);
+  assert.match(source, /GIVEAWAY_VERIFY_JS/);
+});
+
   console.log('PASS: ' + checks.length + ' static checks');
 for (const name of checks) console.log('  ✓ ' + name);
