@@ -111,10 +111,10 @@ check('A vanished bonus button is not counted without an exact +50 balance chang
 });
 
 check('Activity log offers all-events and errors-only filtering', () => {
-  assert.match(source, /id="logFilter"/);
-  assert.match(source, /<option value="all">Alle Einträge<\\/option>/);
-  assert.match(source, /<option value="errors">Nur Fehler<\\/option>/);
-  assert.match(source, /logFilterMode = \\\$('logFilter')\\.value === 'errors' \\? 'errors' : 'all'/);
+  assert.ok(source.includes('id="logFilter"'));
+  assert.ok(source.includes('<option value="all">Alle Einträge</option>'));
+  assert.ok(source.includes('<option value="errors">Nur Fehler</option>'));
+  assert.ok(source.includes("logFilterMode = $('logFilter').value === 'errors' ? 'errors' : 'all'"));
   assert.match(source, /function isLogProblem\\(message\\)/);
   assert.match(source, /all\\.filter\\(entry => isLogProblem\\(entry && entry\\.msg\\)\\)/);
   assert.match(source, /lastLogEntries = Array\\.isArray\\(st\\.log\\) \\? st\\.log : \\[\\]/);
