@@ -5111,6 +5111,7 @@ if (hasSingleInstanceLock) {
   console.error('Twitch Claimer konnte nicht gestartet werden:', error);
   app.quit();
 });
+}
 
 app.on('before-quit', (event) => {
   // Noch laufende asynchrone Schreibvorgänge zuerst beenden lassen. Sonst
