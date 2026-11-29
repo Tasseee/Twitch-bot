@@ -1,7 +1,7 @@
 TWITCH CLAIMER 1.10.1 - VISIBLE STREAM & SLOW GIVEAWAY ENTRY
 =================================================================
 
-VERSION 1.10.1 – STREAM ÖFFNEN, TEILNAHME LANGSAM TIPpen & SENDEN
+VERSION 1.10.1 – STREAM ÖFFNEN, TEILNAHME LANGSAM TIPPEN & SENDEN
 -----------------------------------------------------------------
 
 - Bei erkannter Giveaway-Teilnahme wird der zugehörige Twitch-Stream sichtbar
