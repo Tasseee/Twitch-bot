@@ -974,8 +974,14 @@ const BONUS_CLAIM_FIND_JS = "(function(){\n" +
 " };\n" +
 " return findIn(summary) || findIn(document);\n" +
 "})()";
-const CLICK_JS = String.raw\`(function(){\n  const button = (\${BONUS_CLAIM_FIND_JS});\n  if (!button || (window.__tcBonusClickAt && Date.now() - window.__tcBonusClickAt < 20000)) return false;\n  window.__tcBonusClickAt = Date.now();\n  button.click();\n  return true;\n})()\`;
-const EXISTS_JS = String.raw\`!!(\${BONUS_CLAIM_FIND_JS})\`;
+const CLICK_JS = `(function(){
+  const button = (${BONUS_CLAIM_FIND_JS});
+  if (!button || (window.__tcBonusClickAt && Date.now() - window.__tcBonusClickAt < 20000)) return false;
+  window.__tcBonusClickAt = Date.now();
+  button.click();
+  return true;
+})()`;
+const EXISTS_JS = `!!(${BONUS_CLAIM_FIND_JS})`;
 const BONUS_DIAGNOSTICS_JS = "(function(){\n" +
 " const summary=document.querySelector('[data-test-selector=\"community-points-summary\"]')||document.querySelector('.community-points-summary')||document.querySelector('[class*=\"community-points\" i]');\n" +
 " const selectors=['[data-test-selector=\"claimable-bonus\"]','[data-test-selector=\"community-points-claim\"]','button[data-a-target=\"chat-claim-bonus-button\"]','.claimable-bonus__icon','button[aria-label=\"Claim Bonus\"]'];\n" +
