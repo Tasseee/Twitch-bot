@@ -1,0 +1,17 @@
+{
+  "name": "twitch-claimer",
+  "version": "1.10.2",
+  "private": true,
+  "description": "Local Twitch Claimer desktop application",
+  "main": "twitch-claimer-v2.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node tests/verify-static.js"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "devDependencies": {
+    "electron": "45.5.0"
+  }
+}
