@@ -4958,7 +4958,8 @@ function restoreLegacyUserDataPath() {
     try {
       if (!fs.statSync(legacyDataFile).isFile()) continue;
       app.setPath('userData', legacyPath);
-      console.log('Vorhandener Twitch-Claimer-Datenspeicher wird weiterverwendet:', legacyPath);
+      app.setPath('sessionData', legacyPath);
+      console.log('Vorhandener Twitch-Claimer-Datenspeicher und Sitzungsordner werden weiterverwendet:', legacyPath);
       return legacyPath;
     } catch (error) {
       if (!error || error.code !== 'ENOENT') {
